@@ -1,6 +1,7 @@
 import urllib.request
 import urllib.parse
 import json
+import html as html_lib
 import re
 import time
 import asyncio
@@ -734,6 +735,7 @@ async def search_shopify_async(
     timeout: float = 4.5,
     currency: Optional[str] = None,
     meta: Optional[Dict[str, Any]] = None,
+    try_html_fallback: bool = True,
 ) -> List[Dict]:
     target_q = original_query or query
     origin = get_site_origin(base_url)
@@ -786,13 +788,108 @@ async def search_shopify_async(
         except Exception:
             pass
 
-    # Method 2: HTML Search fallback (skip if suggest timed out on a dead host)
-    if resp.get("status") in (404, 0) or "json" not in resp.get("content_type", ""):
+    # Method 2: HTML Search fallback (only when explicitly Shopify; 'auto' sites fall through to WooCommerce/general)
+    if try_html_fallback and (resp.get("status") in (404, 0) or "json" not in resp.get("content_type", "")):
         if resp.get("error_type") == "timeout":
             return []
         html_url = f"{origin}/search?q={encoded_q}&type=product"
         return await scrape_html_search_async(origin, html_url, target_q, timeout=timeout, meta=meta)
         
+    return []
+
+
+async def search_woocommerce_async(
+    base_url: str,
+    query: str,
+    original_query: str = "",
+    timeout: float = 4.5,
+    currency: Optional[str] = None,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
+    """Query the public WooCommerce Store API (/wp-json/wc/store/v1/products) for exact prices, currencies, and photos."""
+    target_q = original_query or query
+    origin = get_site_origin(base_url)
+    fallback_currency = infer_site_currency(origin, currency)
+    clean_param = re.sub(r'[/\_]+', ' ', query).strip()
+    encoded_q = urllib.parse.quote(clean_param)
+
+    wc_url = f"{origin}/wp-json/wc/store/v1/products?search={encoded_q}&per_page=15"
+    resp = await fetch_url_async(wc_url, timeout=timeout)
+    _record_fetch_meta(resp, meta)
+    if resp.get("blocked"):
+        return []
+
+    if resp.get("status") == 200 and "json" in resp.get("content_type", ""):
+        try:
+            raw_prods = json.loads(resp["text"])
+            if not isinstance(raw_prods, list):
+                return []
+            if meta is not None:
+                meta["woocommerce_api_ok"] = True
+
+            products = []
+            seen_urls = set()
+            for p in raw_prods:
+                if not isinstance(p, dict):
+                    continue
+                raw_name = p.get("name") or ""
+                title = clean_text(html_lib.unescape(raw_name))
+                if not title:
+                    continue
+                product_url = p.get("permalink") or origin
+                if product_url in seen_urls:
+                    continue
+
+                # Extract exact price + currency from WooCommerce Store API 'prices' object
+                price_str = "Inquire"
+                prices = p.get("prices") or {}
+                raw_minor_price = prices.get("price") or prices.get("regular_price") or ""
+                wc_currency = (prices.get("currency_code") or fallback_currency or "USD").upper()
+                try:
+                    minor_unit = int(prices.get("currency_minor_unit", 2))
+                except (TypeError, ValueError):
+                    minor_unit = 2
+
+                if raw_minor_price and str(raw_minor_price).isdigit() and int(raw_minor_price) > 0:
+                    amount = int(raw_minor_price) / (10 ** minor_unit)
+                    price_str = format_shopify_price(amount, wc_currency)
+                elif p.get("price_html"):
+                    pm = RE_PRICE_PATTERNS.search(clean_text(html_lib.unescape(p["price_html"])))
+                    if pm:
+                        price_str = convert_currency_to_usd(pm.group(0).strip())
+
+                # High-resolution primary product image
+                images = p.get("images") or []
+                img = ""
+                if isinstance(images, list) and images and isinstance(images[0], dict):
+                    img = images[0].get("src") or images[0].get("thumbnail") or ""
+                    if img and img.startswith("//"):
+                        img = "https:" + img
+
+                trans_title = translate_to_english(title)
+                brands = p.get("brands") or []
+                vendor = ""
+                if isinstance(brands, list) and brands and isinstance(brands[0], dict):
+                    vendor = (brands[0].get("name") or "").strip()
+
+                scoring_title = f"{vendor} {trans_title}" if vendor and vendor.lower() not in trans_title.lower() else trans_title
+                desc = clean_text(html_lib.unescape(p.get("short_description") or ""))
+                score = calculate_match_score(target_q, scoring_title, desc, product_url)
+                if score >= 0.70:
+                    seen_urls.add(product_url)
+                    products.append({
+                        "title": trans_title[:140],
+                        "price": price_str,
+                        "url": product_url,
+                        "image": img,
+                        "vendor": vendor,
+                        "score": round(score, 2),
+                        "source": "WooCommerce API"
+                    })
+            return products
+        except Exception:
+            pass
+
     return []
 
 
@@ -834,18 +931,28 @@ async def scrape_html_search_async(
         return products[:15]
 
     # 2. General / Japanese / Custom Dealer Extraction
-    card_selectors = [
-        ".product-card", ".product-item", ".grid-product", ".item-box", 
-        ".goods_item", ".c-card", ".p-item", ".item", ".c-productCard",
-        ".card", "article", ".product", "[data-product-id]"
+    # Specific product card selectors accept >= 1 match so single-result search pages retain price & photo
+    specific_card_selectors = [
+        "li.product", ".product-card", ".product-item", ".grid-product", ".item-box",
+        ".goods_item", ".c-productCard", "[data-product-id]", "article.product"
+    ]
+    generic_card_selectors = [
+        ".c-card", ".p-item", ".item", ".card", "article", ".product"
     ]
     
     items = []
-    for sel in card_selectors:
+    for sel in specific_card_selectors:
         found = soup.select(sel)
-        if len(found) >= 2:
+        if len(found) >= 1:
             items = found
             break
+
+    if not items:
+        for sel in generic_card_selectors:
+            found = soup.select(sel)
+            if len(found) >= 2:
+                items = found
+                break
             
     if not items:
         items = soup.find_all(["div", "li", "article"], class_=re.compile(r'product|item|goods|listing|card', re.I))
@@ -904,6 +1011,42 @@ async def scrape_html_search_async(
                 "score": round(score, 2)
             })
             
+    # 3. Single Product Page Extraction (e.g. WooCommerce ?s=...&post_type=product redirecting to single watch)
+    if not products:
+        h1 = soup.find("h1")
+        if h1:
+            h1_title = RE_WHITESPACE.sub(" ", h1.get_text(" ", strip=True)).strip()
+            final_url = resp.get("url") or search_url
+            if h1_title and len(h1_title) >= 5:
+                trans_h1 = translate_to_english(h1_title)
+                h1_score = calculate_match_score(query, trans_h1, "", final_url)
+                if h1_score >= 0.70:
+                    price = "Inquire"
+                    meta_price = soup.find("meta", attrs={"property": "product:price:amount"})
+                    meta_curr = soup.find("meta", attrs={"property": "product:price:currency"})
+                    if meta_price and meta_price.get("content"):
+                        price = format_shopify_price(
+                            meta_price["content"],
+                            meta_curr.get("content") if meta_curr else infer_site_currency(base_url),
+                        )
+                    else:
+                        price_el = soup.select_one(".summary .price, .product .price, [itemprop='price'], .woocommerce-Price-amount, .price")
+                        if price_el:
+                            pm = RE_PRICE_PATTERNS.search(price_el.get_text(" ", strip=True))
+                            if pm:
+                                price = convert_currency_to_usd(pm.group(0).strip())
+                    img_url = ""
+                    og_img = soup.find("meta", attrs={"property": "og:image"})
+                    if og_img and og_img.get("content"):
+                        img_url = urllib.parse.urljoin(base_url, og_img["content"])
+                    products.append({
+                        "title": trans_h1[:140],
+                        "url": final_url,
+                        "price": price,
+                        "image": img_url,
+                        "score": round(h1_score, 2)
+                    })
+
     # Fallback to direct anchor links
     if not products:
         for a in soup.find_all("a", href=True):
@@ -987,17 +1130,43 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
             timeout=timeout,
             currency=site_currency,
             meta=site_meta,
+            try_html_fallback=(platform == "shopify"),
         )
         if prods:
             return _finalize_matches(prods)
 
-    # 3. General HTML Search Fallback — skip if blocked, timed out, or confirmed Shopify API store
-    if not site_meta.get("blocked") and site_meta.get("error_type") != "timeout" and not site_meta.get("shopify_api_ok") and platform != "shopify":
+    # 2.5. WooCommerce Store API Search — exact prices, currencies, and photos for WordPress/WooCommerce stores
+    if (
+        not site_meta.get("blocked")
+        and site_meta.get("error_type") != "timeout"
+        and not site_meta.get("shopify_api_ok")
+        and platform in ("woocommerce", "auto")
+    ):
+        prods = await search_woocommerce_async(
+            base_url,
+            dealer_q,
+            original_query=query,
+            timeout=timeout,
+            currency=site_currency,
+            meta=site_meta,
+        )
+        if prods:
+            return _finalize_matches(prods)
+
+    # 3. General HTML Search Fallback — skip if blocked, timed out, or confirmed API store
+    if (
+        not site_meta.get("blocked")
+        and site_meta.get("error_type") != "timeout"
+        and not site_meta.get("shopify_api_ok")
+        and not site_meta.get("woocommerce_api_ok")
+        and platform != "shopify"
+    ):
         origin = get_site_origin(base_url)
         encoded_q = urllib.parse.quote(dealer_q)
         fallback_paths = [
             f"{origin}/search?q={encoded_q}",
-            f"{origin}/?s={encoded_q}"
+            f"{origin}/?s={encoded_q}&post_type=product",
+            f"{origin}/?s={encoded_q}",
         ]
         for path in fallback_paths:
             prods = await scrape_html_search_async(origin, path, query, timeout=timeout, meta=site_meta)
