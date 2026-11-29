@@ -251,6 +251,29 @@
       filterRefSelect.value = currentSelectedRef || 'all';
     }
 
+    async function deleteRef(ref) {
+      if (!confirm(`Remove "${ref}" from your watchlist?`)) return;
+      try {
+        const res = await fetch('/api/references/delete', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference: ref })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        currentReferences = Array.isArray(data) ? data : (data.references || currentReferences.filter(r => r !== ref));
+        selectedReferences.delete(ref);
+        updateReferencesUI();
+      } catch (err) {
+        console.error('Failed to delete reference:', err);
+        alert(`Failed to delete reference: ${err.message}`);
+      }
+    }
+
     function updateSitesUI() {
       const total = currentSites.length;
       const enabledCount = currentSites.filter(s => s.enabled).length;
@@ -909,12 +932,10 @@
       updateMarketSnapshot(currentResults, activeQuery);
     }
 
-    function renderResults() {
-      resultsGrid.innerHTML = '';
-      if (resultsTableBody) resultsTableBody.innerHTML = '';
-      const filterRef = filterRefSelect.value;
-      const filterStore = filterStoreSelect.value;
-      const sortBy = sortSelect.value;
+    function getFilteredAndSortedResults() {
+      const filterRef = filterRefSelect ? filterRefSelect.value : 'all';
+      const filterStore = filterStoreSelect ? filterStoreSelect.value : 'all';
+      const sortBy = sortSelect ? sortSelect.value : 'score';
 
       let filtered = [...currentResults];
 
@@ -951,6 +972,56 @@
       } else {
         filtered.sort((a, b) => (b.score || 0) - (a.score || 0));
       }
+
+      return filtered;
+    }
+
+    function exportCurrentResultsToCsv() {
+      const rows = getFilteredAndSortedResults();
+      if (rows.length === 0) {
+        alert('No search results to export yet. Run a search first.');
+        return;
+      }
+
+      const escapeCsv = (val) => {
+        const str = String(val ?? '').replace(/\r?\n/g, ' ');
+        return /[",]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+      };
+
+      const headers = ['Reference', 'Dealer', 'Product Title', 'Price', 'Match Score', 'Product URL', 'Dealer URL'];
+      const csvLines = [headers.join(',')];
+      rows.forEach(p => {
+        csvLines.push([
+          escapeCsv(p.matched_reference || searchInput.value.trim() || ''),
+          escapeCsv(p.site_name || ''),
+          escapeCsv(p.title || ''),
+          escapeCsv(p.price || 'Inquire'),
+          escapeCsv(p.score != null ? `${Math.round(p.score * 100)}%` : ''),
+          escapeCsv(p.url || ''),
+          escapeCsv(p.site_url || '')
+        ].join(','));
+      });
+
+      const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const blobUrl = URL.createObjectURL(blob);
+      const safeQuery = (searchInput.value.trim() || 'watchlist')
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .slice(0, 40);
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `watch_results_${safeQuery}_${dateStr}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    }
+
+    function renderResults() {
+      resultsGrid.innerHTML = '';
+      if (resultsTableBody) resultsTableBody.innerHTML = '';
+      const filtered = getFilteredAndSortedResults();
 
       // Update Market Valuation Snapshot with active filtered listings
       updateMarketSnapshot(filtered);
@@ -1013,12 +1084,12 @@
 
       searchInput.addEventListener('input', () => {
         updateProtectedLaunchpad(searchInput.value);
-        updateProtectedLaunchpad(searchInput.value);
         btnClearSearch.classList.toggle('hidden', !searchInput.value);
       });
 
       btnClearSearch.addEventListener('click', () => {
         searchInput.value = '';
+        updateProtectedLaunchpad('');
         btnClearSearch.classList.add('hidden');
         searchInput.focus();
       });
@@ -1030,16 +1101,21 @@
         try {
           const res = await fetch('/api/references/add', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ reference: ref })
           });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+          }
           const data = await res.json();
           currentReferences = Array.isArray(data) ? data : (data.references || []);
           selectedReferences.add(ref);
           inlineAddRefInput.value = '';
           updateReferencesUI();
         } catch (e) {
-          alert(e.message);
+          alert(`Failed to add reference: ${e.message}`);
         }
       });
 
@@ -1071,17 +1147,22 @@
         try {
           const res = await fetch('/api/references', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ raw_text })
           });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+          }
           const data = await res.json();
           currentReferences = Array.isArray(data) ? data : (data.references || []);
-          selectedReferences = new Set(); // None selected by default
+          selectedReferences = new Set([...selectedReferences].filter(r => currentReferences.includes(r)));
           updateReferencesUI();
           refEditorContainer.classList.add('hidden');
-          refEditorToggleText.textContent = 'Edit Multi-List';
+          refEditorToggleText.textContent = 'Edit Full List';
         } catch (e) {
-          alert(e.message);
+          alert(`Failed to save references: ${e.message}`);
         }
       });
 
@@ -1127,10 +1208,15 @@
       btnToggleEditor.addEventListener('click', async () => {
         inlineEditorContainer.classList.toggle('hidden');
         if (!inlineEditorContainer.classList.contains('hidden')) {
-          const res = await fetch('/api/sites/raw');
-          const data = await res.json();
-          rawSitesTextarea.value = data.raw_text || '';
-          rawSitesTextarea.focus();
+          try {
+            const res = await fetch('/api/sites/raw', { credentials: 'same-origin' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            rawSitesTextarea.value = data.raw_text || '';
+            rawSitesTextarea.focus();
+          } catch (e) {
+            alert(`Failed to load websites list: ${e.message}`);
+          }
         }
       });
 
@@ -1143,9 +1229,14 @@
         try {
           const res = await fetch('/api/sites/raw', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ raw_text })
           });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+          }
           const data = await res.json();
           alert(`Saved! Now searching across ${data.count} websites.`);
           inlineEditorContainer.classList.add('hidden');
@@ -1214,11 +1305,8 @@
       filterStoreSelect.addEventListener('change', renderResults);
       sortSelect.addEventListener('change', renderResults);
 
-      // Export CSV
-      btnExportCsv.addEventListener('click', () => {
-        const q = searchInput.value.trim() || 'batch_search';
-        window.open(`/api/export/csv?query=${encodeURIComponent(q)}`, '_blank');
-      });
+      // Export CSV (Client-Side from current filtered/sorted results)
+      btnExportCsv.addEventListener('click', exportCurrentResultsToCsv);
 
       // Modal Open/Close
       btnOpenSitesModal.addEventListener('click', () => sitesModal.classList.remove('hidden'));
@@ -1270,11 +1358,17 @@
         try {
           const res = await fetch('/api/sites/bulk', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, category: 'Dealer' })
           });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+          }
           const data = await res.json();
-          alert(`Successfully imported ${data.added_count} websites!`);
+          const importedCount = data.added_count ?? data.count ?? 0;
+          alert(`Successfully imported ${importedCount} new website(s)!`);
           bulkImportTextarea.value = '';
           await fetchSites();
           switchTab('list');

@@ -226,25 +226,25 @@ RAW_TRANSLATIONS = [
     (r'銀文字盤|シルバー文字盤', 'Silver Dial'),
     (r'緑文字盤|グリーン文字盤', 'Green Dial'),
     (r'文字盤', 'Dial'),
-    (r'ステンレススチール|ステンレス|SS', 'Stainless Steel'),
-    (r'イエローゴールド|YG', 'Yellow Gold'),
-    (r'ホワイトゴールド|WG', 'White Gold'),
-    (r'ピンクゴールド|ローズゴールド|PG|RG', 'Rose Gold'),
-    (r'プラチナ|PT', 'Platinum'),
+    (r'ステンレススチール|ステンレス|(?-i:\bSS\b)', 'Stainless Steel'),
+    (r'イエローゴールド|(?-i:\bYG\b)', 'Yellow Gold'),
+    (r'ホワイトゴールド|(?-i:\bWG\b)', 'White Gold'),
+    (r'ピンクゴールド|ローズゴールド|(?-i:\b(?:PG|RG)\b)', 'Rose Gold'),
+    (r'プラチナ|(?-i:\bPT\b)', 'Platinum'),
     (r'無垢', 'Solid Gold'),
     (r'年式|年製|年', ' Year '),
-    (r'ungetragen', 'Unworn'),
-    (r'sehr gut', 'Very Good'),
-    (r'gut', 'Good'),
-    (r'mit box und papieren', 'Box & Papers'),
-    (r'mit box', 'with Box'),
-    (r'mit papieren', 'with Papers'),
-    (r'weißgold', 'White Gold'),
-    (r'gelbgold', 'Yellow Gold'),
-    (r'roségold', 'Rose Gold'),
-    (r'edelstahl', 'Stainless Steel'),
-    (r'automatik', 'Automatic'),
-    (r'handaufzug', 'Manual Wind'),
+    (r'\bungetragen\b', 'Unworn'),
+    (r'\bsehr gut\b', 'Very Good'),
+    (r'\bgut\b', 'Good'),
+    (r'\bmit box und papieren\b', 'Box & Papers'),
+    (r'\bmit box\b', 'with Box'),
+    (r'\bmit papieren\b', 'with Papers'),
+    (r'\bweißgold\b', 'White Gold'),
+    (r'\bgelbgold\b', 'Yellow Gold'),
+    (r'\broségold\b', 'Rose Gold'),
+    (r'\bedelstahl\b', 'Stainless Steel'),
+    (r'\bautomatik\b', 'Automatic'),
+    (r'\bhandaufzug\b', 'Manual Wind'),
 ]
 
 COMPILED_TRANSLATIONS = [(re.compile(p, re.IGNORECASE), repl) for p, repl in RAW_TRANSLATIONS]
@@ -256,7 +256,7 @@ def get_digit_boundary_regex(token: str) -> re.Pattern:
 
 @functools.lru_cache(maxsize=2048)
 def get_word_boundary_regex(token: str) -> re.Pattern:
-    return re.compile(r'' + re.escape(token) + r'', re.IGNORECASE)
+    return re.compile(r'\b' + re.escape(token) + r'\b', re.IGNORECASE)
 
 def clean_text(text: str) -> str:
     if not text:
@@ -323,30 +323,57 @@ def translate_to_english(text: str) -> str:
         translated = pattern_re.sub(replacement, translated)
     return RE_WHITESPACE.sub(" ", translated).strip()
 
+SEARCH_STOP_WORDS = {"the", "and", "for", "with", "watch", "watches", "timepiece", "luxury", "mens", "womens"}
+
+def get_site_origin(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return url.rstrip("/")
+
 def extract_reference_tokens(query: str) -> List[str]:
     q_clean = query.strip()
     tokens = []
     
+    # 1. Compound references (e.g. 126518LN-0004, 4200H/222A-B934, 5711/1A-010)
+    # Keep the full reference and ONLY the primary root prefix (parts[0]);
+    # exclude trailing dial/bracelet suffixes like '0004' or '001' so they cannot match unrelated watches.
     slash_hyphen_match = RE_SLASH_HYPHEN.findall(q_clean)
+    masked_q = q_clean
     for m in slash_hyphen_match:
-        tokens.append(m.lower())
-        for part in re.split(r'[/-]', m):
-            if len(part) >= 3:
-                tokens.append(part.lower())
-                
-    dotted_matches = RE_DOTTED.findall(q_clean)
+        m_low = m.lower()
+        tokens.append(m_low)
+        parts = [p for p in re.split(r'[/-]', m_low) if p]
+        if parts and len(parts[0]) >= 3:
+            root = parts[0]
+            tokens.append(root)
+            spaced = re.sub(r'^(\d+)([a-z]+)$', r'\1 \2', root)
+            if spaced != root:
+                tokens.append(spaced)
+            pure_digits = re.sub(r'[^0-9]', '', root)
+            if len(pure_digits) >= 5 and pure_digits != root:
+                tokens.append(pure_digits)
+        masked_q = masked_q.replace(m, " ")
+
+    # 2. Dotted references (e.g. 405.035)
+    dotted_matches = RE_DOTTED.findall(masked_q)
     for dm in dotted_matches:
         tokens.append(dm)
         tokens.append(dm.replace('.', ' '))
         tokens.append(dm.replace('.', '-'))
         tokens.append(dm.replace('.', ''))
 
-    ref_matches = RE_MODEL_CODE.findall(q_clean)
+    # 3. Standalone alphanumeric or numeric model codes (from non-compound portions)
+    ref_matches = RE_MODEL_CODE.findall(masked_q)
     for rm in ref_matches:
         if len(rm) >= 3:
-            tokens.append(rm.lower())
-            pure_digits = re.sub(r'[^0-9]', '', rm)
-            if len(pure_digits) >= 4 and pure_digits != rm:
+            rm_low = rm.lower()
+            tokens.append(rm_low)
+            spaced = re.sub(r'^(\d+)([a-z]+)$', r'\1 \2', rm_low)
+            if spaced != rm_low:
+                tokens.append(spaced)
+            pure_digits = re.sub(r'[^0-9]', '', rm_low)
+            if len(pure_digits) >= 5 and pure_digits != rm_low:
                 tokens.append(pure_digits)
 
     seen = set()
@@ -459,19 +486,11 @@ def calculate_match_score(query: str, title: str, description: str = "", url: st
                 if get_word_boundary_regex(rt_low).search(primary_text) or rt_low in clean_url_path:
                     has_ref_match = True
                     break
-                if "-" in rt_low and rt_low.split("-")[0] in primary_text:
-                    has_ref_match = True
-                    break
-                if "/" in rt_low and rt_low.split("/")[0] in primary_text:
-                    has_ref_match = True
-                    break
-                if "." in rt_low and rt_low.replace(".", "-") in primary_text:
-                    has_ref_match = True
-                    break
-                if "." in rt_low and rt_low.replace(".", " ") in primary_text:
-                    has_ref_match = True
-                    break
-                if "." in rt_low and rt_low.replace(".", "") in primary_text:
+                if "." in rt_low and (
+                    get_word_boundary_regex(rt_low.replace(".", "-")).search(primary_text)
+                    or get_word_boundary_regex(rt_low.replace(".", " ")).search(primary_text)
+                    or get_word_boundary_regex(rt_low.replace(".", "")).search(primary_text)
+                ):
                     has_ref_match = True
                     break
         if not has_ref_match:
@@ -484,14 +503,26 @@ def calculate_match_score(query: str, title: str, description: str = "", url: st
     if cleaned_q and cleaned_q in primary_text:
         return 0.98
 
-    for rt in ref_tokens:
-        rt_low = rt.lower()
-        if rt_low.isdigit():
-            if get_digit_boundary_regex(rt_low).search(primary_text):
-                return 0.95
-        else:
-            if rt_low in primary_text or rt_low in clean_url_path:
-                return 0.95
+    if ref_tokens:
+        for rt in ref_tokens:
+            rt_low = rt.lower()
+            if rt_low.isdigit():
+                if get_digit_boundary_regex(rt_low).search(primary_text):
+                    return 0.95
+            else:
+                if get_word_boundary_regex(rt_low).search(primary_text) or rt_low in clean_url_path:
+                    return 0.95
+        return 0.0
+
+    # 3. Keyword-Only Query Scoring (e.g. "Rolex Submariner", "Patek Nautilus")
+    query_words = [w for w in re.findall(r'[a-z0-9]+', cleaned_q) if len(w) >= 2 and w not in SEARCH_STOP_WORDS]
+    if query_words:
+        matched_words = sum(1 for w in query_words if get_word_boundary_regex(w).search(primary_text))
+        ratio = matched_words / len(query_words)
+        if matched_words == len(query_words):
+            return 0.92
+        if len(query_words) >= 2 and ratio >= 0.75:
+            return 0.78
 
     return 0.0
 
@@ -535,11 +566,12 @@ async def fetch_url_async(url: str, timeout: float = 4.5, retries: int = 2) -> D
 
 async def search_shopify_async(base_url: str, query: str, original_query: str = "", timeout: float = 4.5) -> List[Dict]:
     target_q = original_query or query
+    origin = get_site_origin(base_url)
     clean_param = re.sub(r'[/\_]+', ' ', query).strip()
     encoded_q = urllib.parse.quote(clean_param)
 
     # Method 1: Async Suggest API
-    suggest_url = f"{base_url}/search/suggest.json?q={encoded_q}&resources[type]=product"
+    suggest_url = f"{origin}/search/suggest.json?q={encoded_q}&resources[type]=product"
     resp = await fetch_url_async(suggest_url, timeout=timeout)
     if resp.get("status") == 200 and "json" in resp.get("content_type", ""):
         try:
@@ -553,10 +585,10 @@ async def search_shopify_async(base_url: str, query: str, original_query: str = 
                 if handle in seen_handles:
                     continue
                 url_suffix = p.get("url", "")
-                product_url = urllib.parse.urljoin(base_url, url_suffix) if url_suffix else base_url
+                product_url = urllib.parse.urljoin(origin, url_suffix) if url_suffix else origin
                 price_val = p.get("price")
                 price_str = f"${float(price_val):,.2f}" if price_val and float(price_val) > 0 else "Inquire"
-                img = p.get("image", "") or p.get("featured_image", {}).get("url", "")
+                img = p.get("image", "") or (p.get("featured_image") or {}).get("url", "")
                 if img and img.startswith("//"):
                     img = "https:" + img
                 trans_title = translate_to_english(title)
@@ -580,8 +612,8 @@ async def search_shopify_async(base_url: str, query: str, original_query: str = 
 
     # Method 2: HTML Search fallback
     if resp.get("status") in (404, 0) or "json" not in resp.get("content_type", ""):
-        html_url = f"{base_url}/search?q={encoded_q}&type=product"
-        return await scrape_html_search_async(base_url, html_url, target_q, timeout=timeout)
+        html_url = f"{origin}/search?q={encoded_q}&type=product"
+        return await scrape_html_search_async(origin, html_url, target_q, timeout=timeout)
         
     return []
 
@@ -774,13 +806,14 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
             return result_payload
 
     # 3. General HTML Search Fallback
+    origin = get_site_origin(base_url)
     encoded_q = urllib.parse.quote(dealer_q)
     fallback_paths = [
-        f"{base_url}/search?q={encoded_q}",
-        f"{base_url}/?s={encoded_q}"
+        f"{origin}/search?q={encoded_q}",
+        f"{origin}/?s={encoded_q}"
     ]
     for path in fallback_paths:
-        prods = await scrape_html_search_async(base_url, path, query, timeout=timeout)
+        prods = await scrape_html_search_async(origin, path, query, timeout=timeout)
         if prods:
             for p in prods:
                 p["site_id"] = site_id

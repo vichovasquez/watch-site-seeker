@@ -173,33 +173,83 @@ def set_all_sites_enabled(enabled: bool) -> List[Dict]:
     save_sites(sites)
     return sites
 
+def _parse_site_line(line: str) -> tuple[Optional[str], str]:
+    cleaned = line.strip()
+    if not cleaned or cleaned.startswith("#"):
+        return None, ""
+    name = None
+    url = cleaned
+    if " - " in cleaned:
+        parts = cleaned.split(" - ", 1)
+        name, url = parts[0].strip(), parts[1].strip()
+    elif " | " in cleaned:
+        parts = cleaned.split(" | ", 1)
+        name, url = parts[0].strip(), parts[1].strip()
+    elif "\t" in cleaned:
+        parts = cleaned.split("\t")
+        name, url = parts[0].strip(), parts[1].strip()
+    elif " : " in cleaned or (": http" in cleaned):
+        parts = cleaned.split(":", 1)
+        name = parts[0].strip()
+        url = ("http:" + parts[1].strip()) if not parts[1].strip().startswith("http") else parts[1].strip()
+    return name, url
+
+def get_raw_sites_text() -> str:
+    sites = load_sites()
+    return "\n".join(s.get("url", "") for s in sites if s.get("url"))
+
+def set_raw_sites_text(raw_text: str, category: str = "Dealer") -> List[Dict]:
+    existing_sites = load_sites()
+    existing_by_url = {clean_url(s.get("url", "")).lower(): s for s in existing_sites if s.get("url")}
+
+    lines = raw_text.replace("\r\n", "\n").replace(",", "\n").split("\n")
+    new_sites: List[Dict] = []
+    seen = set()
+
+    for line in lines:
+        name, raw_url = _parse_site_line(line)
+        if not raw_url or "." not in raw_url:
+            continue
+        cleaned_url = clean_url(raw_url)
+        key = cleaned_url.lower()
+        if not cleaned_url or key in seen:
+            continue
+        seen.add(key)
+
+        if key in existing_by_url:
+            site = dict(existing_by_url[key])
+            if name and name.strip():
+                site["name"] = name.strip()
+            new_sites.append(site)
+        else:
+            site_name = name.strip() if name and name.strip() else extract_name_from_url(cleaned_url)
+            is_shopify = any(dom in key for dom in KNOWN_SHOPIFY_DOMAINS)
+            new_sites.append({
+                "id": f"site-{str(uuid.uuid4())[:6]}",
+                "name": site_name,
+                "url": cleaned_url,
+                "enabled": True,
+                "category": "Forum" if any(f in key for f in ["forum", "reddit", "timezone", "recon", "patrol"]) else (category.strip() or "Dealer"),
+                "custom_search_url": "",
+                "platform": "shopify" if is_shopify else "auto"
+            })
+
+    save_sites(new_sites)
+    return new_sites
+
 def bulk_import_sites(raw_text: str, category: str = "Dealer") -> List[Dict]:
     lines = raw_text.replace("\r\n", "\n").replace(",", "\n").split("\n")
+    existing_urls = {clean_url(s.get("url", "")).lower() for s in load_sites()}
     added = []
     for line in lines:
-        cleaned = line.strip()
-        if not cleaned or cleaned.startswith("#"):
-            continue
         try:
-            name = None
-            url = cleaned
-            if " - " in cleaned:
-                parts = cleaned.split(" - ", 1)
-                name, url = parts[0].strip(), parts[1].strip()
-            elif " | " in cleaned:
-                parts = cleaned.split(" | ", 1)
-                name, url = parts[0].strip(), parts[1].strip()
-            elif "\t" in cleaned:
-                parts = cleaned.split("\t")
-                name, url = parts[0].strip(), parts[1].strip()
-            elif " : " in cleaned or (": http" in cleaned):
-                parts = cleaned.split(":", 1)
-                name = parts[0].strip()
-                url = ("http:" + parts[1].strip()) if not parts[1].strip().startswith("http") else parts[1].strip()
-                
-            if "." in url:
-                site = add_site(url=url, name=name, category=category)
-                added.append(site)
+            name, url = _parse_site_line(line)
+            if url and "." in url:
+                cleaned_url = clean_url(url)
+                if cleaned_url.lower() not in existing_urls:
+                    site = add_site(url=cleaned_url, name=name, category=category)
+                    existing_urls.add(cleaned_url.lower())
+                    added.append(site)
         except Exception as e:
             print(f"Failed to import line '{line}': {e}")
             continue

@@ -19,7 +19,9 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-app = FastAPI(title="Vicho's Watch Finder", version="2.6.0")
+APP_VERSION = "2.8.0"
+
+app = FastAPI(title="Vicho's Watch Finder", version=APP_VERSION)
 
 app.add_middleware(
     CORSMiddleware,
@@ -339,8 +341,6 @@ async def get_me(request: Request):
     email = get_current_user_email(request)
     return {"email": email, "authenticated": bool(email)}
 
-APP_VERSION = "2.7.1"
-
 # ================= MAIN APPLICATION ROUTES =================
 
 @app.get("/api/version")
@@ -376,10 +376,57 @@ async def read_root():
 async def get_sites():
     return sites_manager.load_sites()
 
+@app.get("/api/sites/raw")
+async def get_raw_sites():
+    raw_text = sites_manager.get_raw_sites_text()
+    count = len([l for l in raw_text.splitlines() if l.strip()])
+    return {"raw_text": raw_text, "count": count}
+
+@app.post("/api/sites/raw")
+async def save_raw_sites(payload: Dict = Body(...)):
+    raw_text = payload.get("raw_text", "")
+    category = payload.get("category", "Dealer")
+    sites = sites_manager.set_raw_sites_text(raw_text, category=category)
+    return {"success": True, "count": len(sites), "sites": sites}
+
+@app.post("/api/sites/toggle-all")
+async def toggle_all_sites(payload: Dict = Body(...)):
+    enabled = bool(payload.get("enabled", True))
+    sites = sites_manager.set_all_sites_enabled(enabled)
+    return {"success": True, "count": len(sites), "sites": sites}
+
+@app.post("/api/sites/bulk")
+@app.post("/api/sites/bulk-import")
+async def bulk_import(payload: Dict = Body(...)):
+    raw_text = payload.get("raw_text") or payload.get("text") or ""
+    category = payload.get("category", "Dealer")
+    if not raw_text.strip():
+        raise HTTPException(status_code=400, detail="raw_text or text is required")
+    added = sites_manager.bulk_import_sites(raw_text, category)
+    return {"success": True, "count": len(added), "added_count": len(added), "sites": added}
+
+@app.post("/api/sites/sync-gdoc")
+async def sync_gdoc(payload: Optional[Dict] = Body(default=None)):
+    doc_url = payload.get("doc_url") if payload else None
+    res = sites_manager.sync_from_google_doc(doc_url)
+    return res
+
 @app.post("/api/sites")
 async def add_site(site_data: Dict = Body(...)):
-    new_site = sites_manager.add_site(site_data)
-    return new_site
+    url = (site_data.get("url") or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Website URL is required")
+    try:
+        new_site = sites_manager.add_site(
+            url=url,
+            name=site_data.get("name"),
+            category=site_data.get("category", "Dealer"),
+            custom_search_url=site_data.get("custom_search_url", ""),
+            platform=site_data.get("platform", "auto"),
+        )
+        return new_site
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @app.put("/api/sites/{site_id}")
 async def update_site(site_id: str, site_data: Dict = Body(...)):
@@ -395,69 +442,56 @@ async def delete_site(site_id: str):
         raise HTTPException(status_code=404, detail="Site not found")
     return {"success": True}
 
-@app.post("/api/sites/toggle-all")
-async def toggle_all_sites(payload: Dict = Body(...)):
-    enabled = bool(payload.get("enabled", True))
-    sites = sites_manager.set_all_sites_enabled(enabled)
-    return {"success": True, "count": len(sites), "sites": sites}
-
 @app.post("/api/sites/{site_id}/toggle")
-async def toggle_site(site_id: str):
-    updated = sites_manager.toggle_site(site_id)
+async def toggle_site(site_id: str, payload: Optional[Dict] = Body(default=None)):
+    enabled = payload.get("enabled") if isinstance(payload, dict) and "enabled" in payload else None
+    updated = sites_manager.toggle_site(site_id, enabled=enabled)
     if not updated:
         raise HTTPException(status_code=404, detail="Site not found")
     return updated
-
-@app.post("/api/sites/bulk-import")
-async def bulk_import(payload: Dict = Body(...)):
-    raw_text = payload.get("raw_text", "")
-    category = payload.get("category", "Dealer")
-    if not raw_text:
-        raise HTTPException(status_code=400, detail="raw_text is required")
-    added = sites_manager.bulk_import_sites(raw_text, category)
-    return {"success": True, "count": len(added), "sites": added}
-
-@app.post("/api/sites/sync-gdoc")
-async def sync_gdoc(payload: Optional[Dict] = Body(default=None)):
-    doc_url = payload.get("doc_url") if payload else None
-    res = sites_manager.sync_from_google_doc(doc_url)
-    return res
 
 @app.get("/api/references")
 async def get_references():
     return references_manager.load_references()
 
 @app.post("/api/references")
-async def add_reference(ref_data: Dict = Body(...)):
-    new_ref = references_manager.add_reference(ref_data)
-    return new_ref
+async def save_or_add_reference(ref_data: Dict = Body(...)):
+    if "raw_text" in ref_data:
+        refs = references_manager.set_raw_references_text(ref_data.get("raw_text") or "")
+        return {"success": True, "count": len(refs), "references": refs}
+    ref_str = (ref_data.get("reference") or ref_data.get("ref") or "").strip()
+    if not ref_str:
+        raise HTTPException(status_code=400, detail="reference or raw_text is required")
+    refs = references_manager.add_reference(ref_str)
+    return {"success": True, "count": len(refs), "references": refs}
 
-@app.put("/api/references/{ref_id}")
-async def update_reference(ref_id: str, ref_data: Dict = Body(...)):
-    updated = references_manager.update_reference(ref_id, ref_data)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Reference not found")
-    return updated
+@app.post("/api/references/add")
+async def add_reference_endpoint(ref_data: Dict = Body(...)):
+    ref_str = (ref_data.get("reference") or ref_data.get("ref") or "").strip()
+    if not ref_str:
+        raise HTTPException(status_code=400, detail="reference is required")
+    refs = references_manager.add_reference(ref_str)
+    return {"success": True, "count": len(refs), "references": refs}
 
-@app.delete("/api/references/{ref_id}")
-async def delete_reference(ref_id: str):
-    success = references_manager.delete_reference(ref_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Reference not found")
-    return {"success": True}
-
-@app.post("/api/references/{ref_id}/toggle")
-async def toggle_reference(ref_id: str):
-    updated = references_manager.toggle_reference(ref_id)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Reference not found")
-    return updated
+@app.post("/api/references/delete")
+async def delete_reference_post(ref_data: Dict = Body(...)):
+    ref_str = (ref_data.get("reference") or ref_data.get("ref") or "").strip()
+    if not ref_str:
+        raise HTTPException(status_code=400, detail="reference is required")
+    refs = references_manager.delete_reference(ref_str)
+    return {"success": True, "count": len(refs), "references": refs}
 
 @app.post("/api/references/sync-gdoc")
 async def sync_references_gdoc(payload: Optional[Dict] = Body(default=None)):
     doc_url = payload.get("doc_url") if payload else None
     res = references_manager.sync_references_from_google_doc(doc_url)
     return res
+
+@app.delete("/api/references/{ref_id:path}")
+async def delete_reference(ref_id: str):
+    cleaned = urllib.parse.unquote(ref_id).strip()
+    refs = references_manager.delete_reference(cleaned)
+    return {"success": True, "count": len(refs), "references": refs}
 
 @app.post("/api/search")
 async def search_endpoint(payload: Dict = Body(...)):
@@ -526,7 +560,8 @@ async def search_stream(query: str):
 @app.get("/api/export/csv")
 async def export_csv(query: str = ""):
     sites = sites_manager.load_sites()
-    results = await searcher.search_all(sites, query) if query else []
+    enabled_sites = [s for s in sites if s.get("enabled", True)]
+    results = await searcher.search_all(enabled_sites, query) if query else []
     
     output = io.StringIO()
     writer = csv.writer(output)
