@@ -15,6 +15,7 @@ KNOWN_SHOPIFY_DOMAINS = {
     "aiswatches.com",
     "analogshift.com",
     "aslanwatches.com",
+    "aviandco.com",
     "belortimelegacy.com",
     "burdeens.com",
     "chpremier.com",

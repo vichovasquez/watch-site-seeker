@@ -111,9 +111,9 @@
     "id": "site-071",
     "name": "Avi & Co.",
     "url": "https://www.aviandco.com",
-    "enabled": false,
+    "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "shopify",
     "custom_search_url": ""
   },
   {

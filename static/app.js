@@ -280,7 +280,7 @@
       if (btnWC) btnWC.href = `https://watchcharts.com/search?q=${qEncoded}`;
 
       const btnAvi = document.getElementById('lpBtnAviAndCo');
-      if (btnAvi) btnAvi.href = `https://www.aviandco.com/catalogsearch/result/?q=${qEncoded}`;
+      if (btnAvi) btnAvi.href = `https://www.aviandco.com/search?q=${qEncoded}`;
 
       const btnBezel = document.getElementById('lpBtnBezel');
       if (btnBezel) btnBezel.href = `https://shop.getbezel.com/search?q=${qEncoded}`;
