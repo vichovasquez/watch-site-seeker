@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.0.1"
+APP_VERSION = "3.0.2"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):

@@ -628,10 +628,10 @@
 
   <!-- WEBSITES MANAGEMENT MODAL -->
   <div id="sitesModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
-    <div class="glass-panel w-full max-w-4xl max-h-[90vh] rounded-3xl border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
+    <div class="glass-panel w-full max-w-4xl h-[85vh] max-h-[90vh] rounded-3xl border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in duration-200">
       
       <!-- MODAL HEADER -->
-      <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
+      <div class="shrink-0 px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
         <div class="flex items-center gap-3">
           <div class="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
             <i class="fa-solid fa-sliders"></i>
@@ -648,7 +648,7 @@
       </div>
 
       <!-- MODAL TABS -->
-      <div class="px-6 border-b border-slate-800 bg-slate-900/30 flex gap-4 text-xs font-semibold">
+      <div class="shrink-0 px-6 border-b border-slate-800 bg-slate-900/30 flex gap-4 text-xs font-semibold">
         <button id="tabBtnList" class="py-3 text-amber-400 border-b-2 border-amber-400 flex items-center gap-2">
           <i class="fa-solid fa-list"></i> Active Sites (<span id="modalSiteCount">101</span>)
         </button>
@@ -661,10 +661,19 @@
       </div>
 
       <!-- TAB 1: SITES LIST -->
-      <div id="tabContentList" class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar">
-        <div class="border border-slate-800 rounded-2xl overflow-hidden bg-slate-900/40">
+      <div id="tabContentList" class="flex-1 min-h-0 p-6 flex flex-col gap-3">
+        <!-- Quick Filter Bar inside Modal -->
+        <div class="shrink-0 flex items-center justify-between gap-3 flex-wrap">
+          <div class="relative flex-1 min-w-[200px]">
+            <i class="fa-solid fa-magnifying-glass text-slate-500 text-xs absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input type="text" id="modalSiteFilterInput" placeholder="Filter websites by name, URL, or category..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500">
+          </div>
+          <span id="modalFilteredCount" class="text-[11px] text-slate-400 font-mono"></span>
+        </div>
+
+        <div class="flex-1 min-h-0 border border-slate-800 rounded-2xl overflow-y-auto overflow-x-auto bg-slate-900/40 custom-scrollbar">
           <table class="w-full text-left text-xs">
-            <thead class="bg-slate-900/90 text-slate-400 border-b border-slate-800 font-semibold">
+            <thead class="sticky top-0 z-10 bg-slate-900 text-slate-400 border-b border-slate-800 font-semibold shadow-sm">
               <tr>
                 <th class="py-3 px-4 w-12">Active</th>
                 <th class="py-3 px-4">Website Name</th>
@@ -681,7 +690,7 @@
       </div>
 
       <!-- TAB 2: ADD SINGLE SITE -->
-      <div id="tabContentAdd" class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar hidden">
+      <div id="tabContentAdd" class="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar hidden">
         <form id="addSiteForm" class="flex flex-col gap-4 max-w-xl mx-auto w-full">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Website URL *</label>
@@ -717,7 +726,7 @@
       </div>
 
       <!-- TAB 3: BULK IMPORT -->
-      <div id="tabContentBulk" class="flex-1 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar hidden">
+      <div id="tabContentBulk" class="flex-1 min-h-0 overflow-y-auto p-6 flex flex-col gap-4 custom-scrollbar hidden">
         <div class="flex flex-col gap-2">
           <h4 class="text-sm font-bold text-white">Paste Websites from Google Docs, Spreadsheet, or Text</h4>
           <p class="text-xs text-slate-400">
@@ -736,7 +745,7 @@
       </div>
 
       <!-- MODAL FOOTER -->
-      <div class="px-6 py-3 border-t border-slate-800 bg-slate-900/60 flex items-center justify-end">
+      <div class="shrink-0 px-6 py-3 border-t border-slate-800 bg-slate-900/60 flex items-center justify-end">
         <button id="btnCloseModalFooter" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white transition">
           Done
         </button>

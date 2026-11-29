@@ -497,7 +497,25 @@
 
     function renderSitesTable() {
       sitesTableBody.innerHTML = '';
-      currentSites.forEach(site => {
+      const modalFilterInput = document.getElementById('modalSiteFilterInput');
+      const modalFilteredCount = document.getElementById('modalFilteredCount');
+      const q = (modalFilterInput ? modalFilterInput.value || '' : '').trim().toLowerCase();
+
+      const visibleSites = q
+        ? currentSites.filter(s =>
+            (s.name || '').toLowerCase().includes(q) ||
+            (s.url || '').toLowerCase().includes(q) ||
+            (s.category || '').toLowerCase().includes(q)
+          )
+        : currentSites;
+
+      if (modalFilteredCount) {
+        modalFilteredCount.textContent = q
+          ? `Showing ${visibleSites.length} of ${currentSites.length} sites`
+          : `${currentSites.length} sites`;
+      }
+
+      visibleSites.forEach(site => {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-800/40 transition';
         const safeUrl = safeHttpUrl(site.url);
@@ -1633,10 +1651,33 @@
       // Export CSV (Client-Side from current filtered/sorted results)
       btnExportCsv.addEventListener('click', exportCurrentResultsToCsv);
 
-      // Modal Open/Close
-      btnOpenSitesModal.addEventListener('click', () => sitesModal.classList.remove('hidden'));
-      btnCloseSitesModal.addEventListener('click', () => sitesModal.classList.add('hidden'));
-      btnCloseModalFooter.addEventListener('click', () => sitesModal.classList.add('hidden'));
+      // Modal Open/Close (with scroll lock, backdrop click, and Escape key)
+      const openSitesModal = () => {
+        sitesModal.classList.remove('hidden');
+        document.body.classList.add('overflow-hidden');
+        renderSitesTable();
+      };
+      const closeSitesModal = () => {
+        sitesModal.classList.add('hidden');
+        document.body.classList.remove('overflow-hidden');
+      };
+
+      btnOpenSitesModal.addEventListener('click', openSitesModal);
+      btnCloseSitesModal.addEventListener('click', closeSitesModal);
+      btnCloseModalFooter.addEventListener('click', closeSitesModal);
+      sitesModal.addEventListener('click', (e) => {
+        if (e.target === sitesModal) closeSitesModal();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !sitesModal.classList.contains('hidden')) {
+          closeSitesModal();
+        }
+      });
+
+      const modalSiteFilterInput = document.getElementById('modalSiteFilterInput');
+      if (modalSiteFilterInput) {
+        modalSiteFilterInput.addEventListener('input', renderSitesTable);
+      }
 
       tabBtnList.addEventListener('click', () => switchTab('list'));
       tabBtnAdd.addEventListener('click', () => switchTab('add'));
