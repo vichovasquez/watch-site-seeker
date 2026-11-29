@@ -2,9 +2,11 @@ import os
 import json
 import csv
 import io
+import html
 import urllib.parse
 import httpx
 import asyncio
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Body, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,19 +17,48 @@ import uvicorn
 
 import sites_manager
 import references_manager
+import search_engine
 from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 
-app = FastAPI(title="Vicho's Watch Finder", version=APP_VERSION)
+@asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    # Startup: sync references from Google Doc & fetch live FX rates without blocking the event loop
+    try:
+        res = await asyncio.to_thread(references_manager.sync_references_from_google_doc)
+        print(f"[STARTUP] Successfully synced {res.get('count', 0)} watch references from Google Doc.")
+    except Exception as e:
+        print(f"[STARTUP] Could not sync references from Google Doc: {e}")
+
+    try:
+        await search_engine.refresh_exchange_rates()
+    except Exception as e:
+        print(f"[STARTUP] Could not refresh live FX rates: {e}")
+
+    yield
+
+    # Shutdown: cleanly close shared HTTP connection pool
+    await search_engine.close_async_client()
+
+app = FastAPI(title="Vicho's Watch Finder", version=APP_VERSION, lifespan=lifespan)
+
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.environ.get(
+        "ALLOWED_ORIGINS",
+        "https://watch-finder-446767417449.us-central1.run.app,http://localhost:8000,http://127.0.0.1:8000"
+    ).split(",")
+    if o.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -49,15 +80,6 @@ if os.path.exists(static_dir):
     app.mount("/static", NoCacheStaticFiles(directory=static_dir), name="static")
 
 searcher = MultiSiteSearcher(timeout=4.5)
-
-@app.on_event("startup")
-async def startup_sync():
-    # Always load the latest Bulk Watch Reference Search Google Doc at startup
-    try:
-        res = references_manager.sync_references_from_google_doc()
-        print(f"[STARTUP] Successfully synced {res.get('count', 0)} watch references from Google Doc.")
-    except Exception as e:
-        print(f"[STARTUP] Could not sync references from Google Doc: {e}")
 
 # ================= AUTHENTICATION ROUTES =================
 
@@ -324,7 +346,7 @@ async def access_denied_page(request: Request, email: str = ""):
         <div class="icon"><i class="fa-solid fa-circle-exclamation"></i></div>
         <h1>403 • Access Restricted</h1>
         <p>This application is private and accessible only to authorized accounts.</p>
-        <div class="account-badge">Signed in as: {email or 'Unauthorized Account'}</div>
+        <div class="account-badge">Signed in as: {html.escape(email) if email else 'Unauthorized Account'}</div>
         <a href="/auth/logout" class="btn"><i class="fa-solid fa-arrow-right-from-bracket"></i> Sign Out & Try Another Account</a>
     </div>
 </body>
@@ -351,6 +373,11 @@ async def get_version():
         "revision": rev,
         "service": os.environ.get("K_SERVICE", "watch-finder")
     }
+
+@app.get("/api/fx")
+async def get_fx_rates():
+    rates = await search_engine.refresh_exchange_rates()
+    return {"base": "USD", "rates_to_usd": rates}
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root():

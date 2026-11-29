@@ -43,7 +43,8 @@ Write-Host "[3/3] Deploying Vicho's Watch Finder to Google Cloud Run..." -Foregr
 $appDir = "C:\Users\home\.gemini\antigravity\scratch\site-search-app"
 Set-Location $appDir
 
-cmd.exe /c "`"$gcloudBin`" run deploy watch-finder --source . --region us-central1 --allow-unauthenticated --set-env-vars ALLOWED_EMAILS=jvasquez8@gmail.com"
+$env:CLOUDSDK_METRICS_ENVIRONMENT = "datacloud.antigravity"
+cmd.exe /c "`"$gcloudBin`" run deploy watch-finder --source . --region us-central1 --allow-unauthenticated --update-env-vars ALLOWED_EMAILS=jvasquez8@gmail.com"
 
 Write-Host ""
 Write-Host "===================================================" -ForegroundColor Green

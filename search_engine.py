@@ -76,7 +76,7 @@ def get_async_client() -> httpx.AsyncClient:
             timeout=timeout,
             headers=dict(DEFAULT_HEADERS),
             follow_redirects=True,
-            verify=False
+            verify=True
         )
     return _ASYNC_CLIENT
 
@@ -135,7 +135,32 @@ KNOWN_REF_BRANDS = {
 
 _SEARCH_CACHE: Dict[str, Any] = {}
 _CACHE_EXPIRY: Dict[str, float] = {}
+_SEARCH_CACHE_MAX_SIZE = 500
 DEALER_LATENCY_STATS: Dict[str, float] = {}
+
+def _cache_get(key: str) -> Optional[Dict[str, Any]]:
+    now = time.time()
+    if key in _SEARCH_CACHE:
+        if _CACHE_EXPIRY.get(key, 0) > now:
+            return dict(_SEARCH_CACHE[key])
+        _SEARCH_CACHE.pop(key, None)
+        _CACHE_EXPIRY.pop(key, None)
+    return None
+
+def _cache_set(key: str, value: Dict[str, Any], ttl: float = 180.0) -> None:
+    now = time.time()
+    # Prune expired entries whenever cache grows large
+    if len(_SEARCH_CACHE) >= _SEARCH_CACHE_MAX_SIZE:
+        expired = [k for k, exp in _CACHE_EXPIRY.items() if exp <= now]
+        for k in expired:
+            _SEARCH_CACHE.pop(k, None)
+            _CACHE_EXPIRY.pop(k, None)
+    while len(_SEARCH_CACHE) >= _SEARCH_CACHE_MAX_SIZE:
+        oldest_key = min(_CACHE_EXPIRY, key=_CACHE_EXPIRY.get)
+        _SEARCH_CACHE.pop(oldest_key, None)
+        _CACHE_EXPIRY.pop(oldest_key, None)
+    _SEARCH_CACHE[key] = value
+    _CACHE_EXPIRY[key] = now + ttl
 
 # --- PRE-COMPILED STATIC REGEXES ---
 RE_TAGS = re.compile(r"<[^>]+>")
@@ -264,15 +289,89 @@ def clean_text(text: str) -> str:
     text = RE_TAGS.sub(" ", text)
     return RE_WHITESPACE.sub(" ", text).strip()
 
-# --- CURRENCY CONVERSION & TRANSLATION ENGINE ---
-EXCHANGE_RATES = {
-    "JPY": 0.0068,  # 1 JPY = $0.0068 USD (~147 JPY/USD)
-    "EUR": 1.08,    # 1 EUR = $1.08 USD
-    "GBP": 1.30,    # 1 GBP = $1.30 USD
-    "CHF": 1.15,    # 1 CHF = $1.15 USD
-    "CAD": 0.74,    # 1 CAD = $0.74 USD
-    "AUD": 0.66     # 1 AUD = $0.66 USD
+# --- CURRENCY CONVERSION & LIVE FX ENGINE ---
+EXCHANGE_RATES: Dict[str, float] = {
+    "JPY": 0.0063,  # Fallback: 1 JPY in USD
+    "EUR": 1.09,    # Fallback: 1 EUR in USD
+    "GBP": 1.31,    # Fallback: 1 GBP in USD
+    "CHF": 1.19,    # Fallback: 1 CHF in USD
+    "CAD": 0.70,    # Fallback: 1 CAD in USD
+    "AUD": 0.66,    # Fallback: 1 AUD in USD
 }
+_FX_LAST_REFRESH: float = 0.0
+_FX_TTL_SECONDS: float = 43200.0  # 12 hours
+
+KNOWN_SITE_CURRENCIES: Dict[str, str] = {
+    "acollectedman.com": "GBP",
+    "theluxurywatchcompany.com": "GBP",
+    "watchclub.com": "GBP",
+    "kame-kichi.com": "JPY",
+    "watchnian.com": "JPY",
+}
+
+def infer_site_currency(url: str, explicit_currency: Optional[str] = None) -> str:
+    if explicit_currency and explicit_currency.strip():
+        return explicit_currency.strip().upper()
+    netloc = urllib.parse.urlparse(url).netloc.lower()
+    for dom, cur in KNOWN_SITE_CURRENCIES.items():
+        if dom in netloc:
+            return cur
+    if netloc.endswith(".co.uk") or netloc.endswith(".uk"):
+        return "GBP"
+    if netloc.endswith(".jp"):
+        return "JPY"
+    if netloc.endswith((".de", ".fr", ".it", ".nl", ".es", ".eu")):
+        return "EUR"
+    if netloc.endswith(".ch"):
+        return "CHF"
+    if netloc.endswith(".ca"):
+        return "CAD"
+    if netloc.endswith(".com.au") or netloc.endswith(".au"):
+        return "AUD"
+    return "USD"
+
+async def refresh_exchange_rates(force: bool = False) -> Dict[str, float]:
+    global _FX_LAST_REFRESH
+    now = time.time()
+    if not force and _FX_LAST_REFRESH and (now - _FX_LAST_REFRESH) < _FX_TTL_SECONDS:
+        return dict(EXCHANGE_RATES)
+    try:
+        client = get_async_client()
+        resp = await client.get("https://open.er-api.com/v6/latest/USD", timeout=5.0)
+        if resp.status_code == 200:
+            rates = resp.json().get("rates", {})
+            updated = {}
+            for code in list(EXCHANGE_RATES.keys()):
+                usd_to_code = rates.get(code)
+                if usd_to_code and float(usd_to_code) > 0:
+                    EXCHANGE_RATES[code] = round(1.0 / float(usd_to_code), 6)
+                    updated[code] = EXCHANGE_RATES[code]
+            if updated:
+                _FX_LAST_REFRESH = now
+                logger.info(f"Refreshed live FX rates (to USD): {updated}")
+    except Exception as e:
+        logger.warning(f"Using fallback FX rates (live fetch failed: {e})")
+    return dict(EXCHANGE_RATES)
+
+def format_shopify_price(price_val: Any, currency: str = "USD") -> str:
+    if not price_val:
+        return "Inquire"
+    try:
+        amount = float(price_val)
+    except (TypeError, ValueError):
+        return "Inquire"
+    if amount <= 0:
+        return "Inquire"
+    cur = (currency or "USD").upper()
+    if cur == "GBP":
+        return convert_currency_to_usd(f"£{amount:,.0f}")
+    if cur == "EUR":
+        return convert_currency_to_usd(f"€{amount:,.0f}")
+    if cur == "JPY":
+        return convert_currency_to_usd(f"¥{amount:,.0f}")
+    if cur in ("CHF", "CAD", "AUD"):
+        return convert_currency_to_usd(f"{cur} {amount:,.0f}")
+    return f"${amount:,.2f}"
 
 def convert_currency_to_usd(price_str: str) -> str:
     if not price_str or price_str == "Inquire" or "inquire" in price_str.lower():
@@ -309,6 +408,22 @@ def convert_currency_to_usd(price_str: str) -> str:
         num_str = re.sub(r'[^\d\.]', '', clean_p.replace(',', '').replace("'", ""))
         try:
             usd = int(round(float(num_str) * EXCHANGE_RATES["CHF"]))
+            return f"${usd:,} USD ({clean_p})"
+        except ValueError:
+            pass
+
+    if "cad" in clean_p.lower() or "c$" in clean_p.lower():
+        num_str = re.sub(r'[^\d\.]', '', clean_p.replace(',', ''))
+        try:
+            usd = int(round(float(num_str) * EXCHANGE_RATES["CAD"]))
+            return f"${usd:,} USD ({clean_p})"
+        except ValueError:
+            pass
+
+    if "aud" in clean_p.lower() or "a$" in clean_p.lower():
+        num_str = re.sub(r'[^\d\.]', '', clean_p.replace(',', ''))
+        try:
+            usd = int(round(float(num_str) * EXCHANGE_RATES["AUD"]))
             return f"${usd:,} USD ({clean_p})"
         except ValueError:
             pass
@@ -529,9 +644,24 @@ def calculate_match_score(query: str, title: str, description: str = "", url: st
 
 # --- HIGH-PERFORMANCE ASYNC NETWORKING LAYER ---
 
+def _detect_bot_block(status_code: int, headers: Any, body_preview: str) -> Optional[str]:
+    cf_mitigated = (headers.get("cf-mitigated") or "").lower()
+    body_low = (body_preview or "")[:1200].lower()
+    if cf_mitigated == "challenge" or any(
+        sig in body_low
+        for sig in ("verifying your connection", "just a moment...", "cf-browser-verification", "attention required! | cloudflare")
+    ):
+        return "Cloudflare bot challenge"
+    if status_code == 403:
+        return "Access blocked (HTTP 403)"
+    if status_code == 429:
+        return "Rate limited (HTTP 429)"
+    return None
+
 async def fetch_url_async(url: str, timeout: float = 4.5, retries: int = 2) -> Dict[str, Any]:
     client = get_async_client()
-    last_err = None
+    last_err: Optional[Exception] = None
+    last_error_type = "error"
     
     parsed = urllib.parse.urlparse(url)
     custom_headers = {
@@ -545,38 +675,85 @@ async def fetch_url_async(url: str, timeout: float = 4.5, retries: int = 2) -> D
         try:
             resp = await client.get(url, headers=custom_headers, timeout=timeout)
             c_type = resp.headers.get("Content-Type", "").lower()
+            block_reason = _detect_bot_block(resp.status_code, resp.headers, resp.text)
+
+            # Retry plain rate-limit 429 once; short-circuit Cloudflare challenges and 403 immediately
+            if resp.status_code == 429 and block_reason == "Rate limited (HTTP 429)" and attempt < retries - 1:
+                await asyncio.sleep(0.4 * (attempt + 1))
+                continue
+
             return {
                 "status": resp.status_code,
                 "text": resp.text,
                 "url": str(resp.url),
-                "content_type": c_type
+                "content_type": c_type,
+                "blocked": bool(block_reason),
+                "block_reason": block_reason,
+                "error_type": "blocked" if block_reason else None,
             }
-        except httpx.HTTPStatusError as e:
+        except httpx.TimeoutException as e:
             last_err = e
-            if e.response.status_code == 429:
-                await asyncio.sleep(0.5 * (attempt + 1))
-            elif e.response.status_code in (403, 404, 500):
-                break
+            last_error_type = "timeout"
+            if attempt < retries - 1:
+                await asyncio.sleep(0.15)
         except Exception as e:
             last_err = e
-            await asyncio.sleep(0.15)
+            last_error_type = "error"
+            if attempt < retries - 1:
+                await asyncio.sleep(0.15)
             
-    return {"status": getattr(last_err, "status_code", 0) if hasattr(last_err, "status_code") else 0, "text": "", "error": str(last_err)}
+    return {
+        "status": 0,
+        "text": "",
+        "blocked": False,
+        "block_reason": None,
+        "error_type": last_error_type,
+        "error": "Request timed out" if last_error_type == "timeout" else str(last_err),
+    }
 
 
-async def search_shopify_async(base_url: str, query: str, original_query: str = "", timeout: float = 4.5) -> List[Dict]:
+def _record_fetch_meta(resp: Dict[str, Any], meta: Optional[Dict[str, Any]]) -> None:
+    if meta is None:
+        return
+    meta["http_status"] = resp.get("status", 0)
+    if resp.get("blocked"):
+        meta["blocked"] = True
+        meta["block_reason"] = resp.get("block_reason") or "Blocked by firewall"
+    elif resp.get("error_type") == "timeout":
+        meta.setdefault("error_type", "timeout")
+        meta.setdefault("error", resp.get("error") or "Request timed out")
+    elif resp.get("error_type") == "error":
+        meta.setdefault("error_type", "error")
+        meta.setdefault("error", resp.get("error") or "Connection error")
+
+
+async def search_shopify_async(
+    base_url: str,
+    query: str,
+    original_query: str = "",
+    timeout: float = 4.5,
+    currency: Optional[str] = None,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
     target_q = original_query or query
     origin = get_site_origin(base_url)
+    site_currency = infer_site_currency(origin, currency)
     clean_param = re.sub(r'[/\_]+', ' ', query).strip()
     encoded_q = urllib.parse.quote(clean_param)
 
     # Method 1: Async Suggest API
     suggest_url = f"{origin}/search/suggest.json?q={encoded_q}&resources[type]=product"
     resp = await fetch_url_async(suggest_url, timeout=timeout)
+    _record_fetch_meta(resp, meta)
+    if resp.get("blocked"):
+        return []
+
     if resp.get("status") == 200 and "json" in resp.get("content_type", ""):
         try:
             data = json.loads(resp["text"])
             raw_prods = data.get("resources", {}).get("results", {}).get("products", [])
+            if meta is not None:
+                meta["shopify_api_ok"] = True
             products = []
             seen_handles = set()
             for p in raw_prods:
@@ -586,41 +763,49 @@ async def search_shopify_async(base_url: str, query: str, original_query: str = 
                     continue
                 url_suffix = p.get("url", "")
                 product_url = urllib.parse.urljoin(origin, url_suffix) if url_suffix else origin
-                price_val = p.get("price")
-                price_str = f"${float(price_val):,.2f}" if price_val and float(price_val) > 0 else "Inquire"
+                price_str = format_shopify_price(p.get("price"), site_currency)
                 img = p.get("image", "") or (p.get("featured_image") or {}).get("url", "")
                 if img and img.startswith("//"):
                     img = "https:" + img
                 trans_title = translate_to_english(title)
-                score = calculate_match_score(target_q, trans_title, p.get("body", ""), product_url)
+                vendor = (p.get("vendor") or "").strip()
+                scoring_title = f"{vendor} {trans_title}" if vendor and vendor.lower() not in trans_title.lower() else trans_title
+                score = calculate_match_score(target_q, scoring_title, p.get("body", ""), product_url)
                 if score >= 0.70:
                     seen_handles.add(handle)
                     products.append({
                         "title": trans_title,
-                        "price": convert_currency_to_usd(price_str),
+                        "price": price_str,
                         "url": product_url,
                         "image": img,
-                        "vendor": p.get("vendor", ""),
+                        "vendor": vendor,
                         "score": round(score, 2),
                         "source": "Shopify API"
                     })
-            if products:
-                return products
-            return []
+            return products
         except Exception:
             pass
 
-    # Method 2: HTML Search fallback
+    # Method 2: HTML Search fallback (skip if suggest timed out on a dead host)
     if resp.get("status") in (404, 0) or "json" not in resp.get("content_type", ""):
+        if resp.get("error_type") == "timeout":
+            return []
         html_url = f"{origin}/search?q={encoded_q}&type=product"
-        return await scrape_html_search_async(origin, html_url, target_q, timeout=timeout)
+        return await scrape_html_search_async(origin, html_url, target_q, timeout=timeout, meta=meta)
         
     return []
 
 
-async def scrape_html_search_async(base_url: str, search_url: str, query: str, timeout: float = 4.5) -> List[Dict]:
+async def scrape_html_search_async(
+    base_url: str,
+    search_url: str,
+    query: str,
+    timeout: float = 4.5,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
     resp = await fetch_url_async(search_url, timeout=timeout)
-    if resp.get("status") != 200 or not resp.get("text"):
+    _record_fetch_meta(resp, meta)
+    if resp.get("blocked") or resp.get("status") != 200 or not resp.get("text"):
         return []
     
     html = resp["text"]
@@ -749,11 +934,11 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
     site_name = site.get("name", "Store")
     custom_search_url = site.get("custom_search_url", "")
     platform = site.get("platform", "auto")
+    site_currency = site.get("currency")
     
     cache_key = f"{base_url}::{query.strip().lower()}"
-    now = time.time()
-    if cache_key in _SEARCH_CACHE and _CACHE_EXPIRY.get(cache_key, 0) > now:
-        cached_res = dict(_SEARCH_CACHE[cache_key])
+    cached_res = _cache_get(cache_key)
+    if cached_res is not None:
         cached_res["query"] = query
         return cached_res
 
@@ -770,64 +955,70 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
     }
 
     t0 = time.time()
+    site_meta: Dict[str, Any] = {}
     
     # Best single dealer query term: root reference number without sub-variant suffixes (e.g. '126518LN' from '126518LN-0004')
     dealer_q = get_best_dealer_query(query)
 
+    def _finalize_matches(prods: List[Dict]) -> Dict[str, Any]:
+        for p in prods:
+            p["site_id"] = site_id
+            p["site_name"] = site_name
+            p["site_url"] = base_url
+        result_payload["products"] = prods
+        result_payload["matches_count"] = len(prods)
+        _cache_set(cache_key, result_payload, ttl=180.0)
+        DEALER_LATENCY_STATS[site_id] = time.time() - t0
+        return result_payload
+
     # 1. Custom Search URL Override
     if custom_search_url:
         formatted_url = custom_search_url.replace("{q}", urllib.parse.quote(dealer_q)).replace("{query}", urllib.parse.quote(dealer_q))
-        prods = await scrape_html_search_async(base_url, formatted_url, query, timeout=timeout)
+        prods = await scrape_html_search_async(base_url, formatted_url, query, timeout=timeout, meta=site_meta)
         if prods:
-            for p in prods:
-                p["site_id"] = site_id
-                p["site_name"] = site_name
-                p["site_url"] = base_url
-            result_payload["products"] = prods
-            result_payload["matches_count"] = len(prods)
-            _SEARCH_CACHE[cache_key] = result_payload
-            _CACHE_EXPIRY[cache_key] = now + 180.0
-            DEALER_LATENCY_STATS[site_id] = time.time() - t0
-            return result_payload
+            return _finalize_matches(prods)
 
-    # 2. Shopify Search (Suggest API & fallback)
-    if platform in ("shopify", "auto"):
-        prods = await search_shopify_async(base_url, dealer_q, original_query=query, timeout=timeout)
+    # 2. Shopify Search (Suggest API & fallback) — skip if already blocked by firewall
+    if not site_meta.get("blocked") and platform in ("shopify", "auto"):
+        prods = await search_shopify_async(
+            base_url,
+            dealer_q,
+            original_query=query,
+            timeout=timeout,
+            currency=site_currency,
+            meta=site_meta,
+        )
         if prods:
-            for p in prods:
-                p["site_id"] = site_id
-                p["site_name"] = site_name
-                p["site_url"] = base_url
-            result_payload["products"] = prods
-            result_payload["matches_count"] = len(prods)
-            _SEARCH_CACHE[cache_key] = result_payload
-            _CACHE_EXPIRY[cache_key] = now + 180.0
-            DEALER_LATENCY_STATS[site_id] = time.time() - t0
-            return result_payload
+            return _finalize_matches(prods)
 
-    # 3. General HTML Search Fallback
-    origin = get_site_origin(base_url)
-    encoded_q = urllib.parse.quote(dealer_q)
-    fallback_paths = [
-        f"{origin}/search?q={encoded_q}",
-        f"{origin}/?s={encoded_q}"
-    ]
-    for path in fallback_paths:
-        prods = await scrape_html_search_async(origin, path, query, timeout=timeout)
-        if prods:
-            for p in prods:
-                p["site_id"] = site_id
-                p["site_name"] = site_name
-                p["site_url"] = base_url
-            result_payload["products"] = prods
-            result_payload["matches_count"] = len(prods)
-            _SEARCH_CACHE[cache_key] = result_payload
-            _CACHE_EXPIRY[cache_key] = now + 180.0
-            DEALER_LATENCY_STATS[site_id] = time.time() - t0
-            return result_payload
+    # 3. General HTML Search Fallback — skip if blocked, timed out, or confirmed Shopify API store
+    if not site_meta.get("blocked") and site_meta.get("error_type") != "timeout" and not site_meta.get("shopify_api_ok") and platform != "shopify":
+        origin = get_site_origin(base_url)
+        encoded_q = urllib.parse.quote(dealer_q)
+        fallback_paths = [
+            f"{origin}/search?q={encoded_q}",
+            f"{origin}/?s={encoded_q}"
+        ]
+        for path in fallback_paths:
+            prods = await scrape_html_search_async(origin, path, query, timeout=timeout, meta=site_meta)
+            if prods:
+                return _finalize_matches(prods)
+            if site_meta.get("blocked") or site_meta.get("error_type") == "timeout":
+                break
 
-    _SEARCH_CACHE[cache_key] = result_payload
-    _CACHE_EXPIRY[cache_key] = now + 180.0
+    if site_meta.get("blocked"):
+        result_payload["status"] = "blocked"
+        result_payload["error"] = site_meta.get("block_reason") or "Blocked by firewall"
+    elif site_meta.get("error_type") == "timeout":
+        result_payload["status"] = "timeout"
+        result_payload["error"] = "Dealer timed out"
+    elif site_meta.get("error_type") == "error" and site_meta.get("http_status", 0) == 0:
+        result_payload["status"] = "error"
+        result_payload["error"] = site_meta.get("error") or "Connection error"
+    else:
+        # Only cache clean 0-result responses, never transient blocks/timeouts/errors
+        _cache_set(cache_key, result_payload, ttl=180.0)
+
     DEALER_LATENCY_STATS[site_id] = time.time() - t0
     return result_payload
 

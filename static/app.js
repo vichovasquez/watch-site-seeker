@@ -1,3 +1,40 @@
+// Security & URL Sanitization Helpers
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function safeHttpUrl(url) {
+      if (!url) return '#';
+      const trimmed = String(url).trim();
+      if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+        return trimmed;
+      }
+      return '#';
+    }
+
+    function buildDealerDirectSearchUrl(site, query) {
+      const q = (query || '').trim();
+      const safeBase = safeHttpUrl(site && site.url);
+      if (!q || safeBase === '#') return safeBase;
+      if (site && site.custom_search_url) {
+        const formatted = site.custom_search_url
+          .replace(/\{q\}/g, encodeURIComponent(q))
+          .replace(/\{query\}/g, encodeURIComponent(q));
+        return safeHttpUrl(formatted);
+      }
+      try {
+        const origin = new URL(safeBase).origin;
+        return `${origin}/search?q=${encodeURIComponent(q)}`;
+      } catch {
+        return safeBase;
+      }
+    }
+
 // State
     let currentSites = [];
     let currentReferences = []; // list of string refs
@@ -208,11 +245,12 @@
             : 'bg-slate-800/40 text-slate-500 border border-slate-700/40 hover:text-slate-300'
         }`;
         
+        const safeRef = escapeHtml(ref);
         chip.innerHTML = `
           <i class="fa-solid ${isSelected ? 'fa-circle-check text-amber-400' : 'fa-circle text-slate-600'} text-[9px]"></i>
-          <span>${ref}</span>
+          <span>${safeRef}</span>
           <div class="flex items-center gap-1 pl-1 border-l border-slate-700/60 ml-0.5" onclick="event.stopPropagation()">
-            <button type="button" class="btn-single-search text-slate-500 hover:text-amber-300 p-0.5 transition" title="Search single reference: ${ref}">
+            <button type="button" class="btn-single-search text-slate-500 hover:text-amber-300 p-0.5 transition" title="Search single reference: ${safeRef}">
               <i class="fa-solid fa-magnifying-glass text-[9px]"></i>
             </button>
             <button type="button" class="btn-remove-ref text-slate-500 hover:text-rose-400 p-0.5 transition" title="Delete reference">
@@ -314,7 +352,7 @@
         }`;
         chip.innerHTML = `
           <i class="fa-solid ${s.enabled ? 'fa-circle-check text-amber-400' : 'fa-circle text-slate-600'} text-[9px]"></i>
-          <span>${s.name}</span>
+          <span>${escapeHtml(s.name)}</span>
         `;
         chip.addEventListener('click', () => toggleSiteStatus(s.id, !s.enabled));
         quickSiteChips.appendChild(chip);
@@ -326,24 +364,27 @@
       currentSites.forEach(site => {
         const tr = document.createElement('tr');
         tr.className = 'hover:bg-slate-800/40 transition';
+        const safeUrl = safeHttpUrl(site.url);
         tr.innerHTML = `
           <td class="py-3 px-4">
-            <input type="checkbox" ${site.enabled ? 'checked' : ''} onchange="toggleSiteStatus('${site.id}', this.checked)" class="rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-amber-500 h-4 w-4">
+            <input type="checkbox" ${site.enabled ? 'checked' : ''} class="site-toggle-cb rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-amber-500 h-4 w-4">
           </td>
-          <td class="py-3 px-4 font-semibold text-white">${site.name}</td>
+          <td class="py-3 px-4 font-semibold text-white">${escapeHtml(site.name)}</td>
           <td class="py-3 px-4 font-mono text-[11px] text-slate-400">
-            <a href="${site.url}" target="_blank" class="hover:text-amber-400 flex items-center gap-1">
-              <span>${site.url}</span>
+            <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="hover:text-amber-400 flex items-center gap-1">
+              <span>${escapeHtml(site.url)}</span>
               <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
             </a>
           </td>
-          <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">${site.category || 'Dealer'}</span></td>
+          <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">${escapeHtml(site.category || 'Dealer')}</span></td>
           <td class="py-3 px-4 text-right">
-            <button onclick="deleteSite('${site.id}')" class="text-rose-400 hover:text-rose-300 p-1 rounded hover:bg-rose-500/10 transition" title="Delete Website">
+            <button type="button" class="site-delete-btn text-rose-400 hover:text-rose-300 p-1 rounded hover:bg-rose-500/10 transition" title="Delete Website">
               <i class="fa-solid fa-trash-can"></i>
             </button>
           </td>
         `;
+        tr.querySelector('.site-toggle-cb').addEventListener('change', (e) => toggleSiteStatus(site.id, e.target.checked));
+        tr.querySelector('.site-delete-btn').addEventListener('click', () => deleteSite(site.id));
         sitesTableBody.appendChild(tr);
       });
     }
@@ -379,7 +420,47 @@
     // Stop Search Execution
     
     
-        function finalizeSitePills(siteMatchesMap) {
+    function updateSitePillState(pill, site, matchCount, statusInfo, activeQuery = '', isPulse = false) {
+      if (!pill || !site) return;
+      const safeName = escapeHtml(site.name || 'Store');
+      const status = statusInfo ? statusInfo.status : 'success';
+      const errMsg = statusInfo ? statusInfo.error : '';
+
+      if (matchCount > 0) {
+        pill.className = `px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 flex items-center gap-1.5 shadow-sm shadow-emerald-500/20 cursor-pointer hover:bg-emerald-900/80 transition${isPulse ? ' animate-pulse' : ''}`;
+        pill.title = `${site.name}: ${matchCount} match(es) — click to filter results`;
+        pill.innerHTML = `<i class="fa-solid fa-check text-emerald-400"></i><span>${safeName}</span><span class="bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">${matchCount}</span>`;
+        pill.onclick = () => {
+          if (filterStoreSelect) {
+            filterStoreSelect.value = site.name;
+            renderResults();
+          }
+        };
+      } else if (status === 'blocked') {
+        const directUrl = buildDealerDirectSearchUrl(site, activeQuery);
+        pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-950/50 border border-amber-500/40 text-amber-300/90 flex items-center gap-1.5 cursor-pointer hover:bg-amber-900/50 transition';
+        pill.title = `${site.name}: ${errMsg || 'Blocked by bot firewall'} — click to search directly in browser`;
+        pill.innerHTML = `<i class="fa-solid fa-shield-halved text-amber-400 text-[9px]"></i><span>${safeName}</span><i class="fa-solid fa-arrow-up-right-from-square text-[8px] opacity-70"></i>`;
+        pill.onclick = () => {
+          if (directUrl && directUrl !== '#') window.open(directUrl, '_blank', 'noopener,noreferrer');
+        };
+      } else if (status === 'timeout' || status === 'error') {
+        const directUrl = buildDealerDirectSearchUrl(site, activeQuery);
+        pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-950/40 border border-rose-500/35 text-rose-300/80 flex items-center gap-1.5 cursor-pointer hover:bg-rose-900/40 transition';
+        pill.title = `${site.name}: ${errMsg || status} — click to open directly`;
+        pill.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-400 text-[9px]"></i><span>${safeName}</span>`;
+        pill.onclick = () => {
+          if (directUrl && directUrl !== '#') window.open(directUrl, '_blank', 'noopener,noreferrer');
+        };
+      } else {
+        pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-500 flex items-center gap-1.5';
+        pill.title = `${site.name}: No matches found`;
+        pill.innerHTML = `<i class="fa-solid fa-circle-dot text-slate-600 text-[9px]"></i><span>${safeName}</span>`;
+        pill.onclick = null;
+      }
+    }
+
+    function finalizeSitePills(siteMatchesMap, siteStatusMap = {}, activeQuery = '') {
       if (!sitePillsContainer) return;
       const enabledSites = currentSites.filter(s => s.enabled);
       
@@ -387,14 +468,8 @@
         const pill = document.getElementById(`pill-${s.id}`);
         if (!pill) return;
         const matchCount = siteMatchesMap ? (siteMatchesMap[s.id] || 0) : 0;
-        
-        if (matchCount > 0) {
-          pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 flex items-center gap-1.5 shadow-sm shadow-emerald-500/20';
-          pill.innerHTML = `<i class="fa-solid fa-check text-emerald-400"></i><span>${s.name}</span><span class="bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">${matchCount}</span>`;
-        } else {
-          pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-500 flex items-center gap-1.5';
-          pill.innerHTML = `<i class="fa-solid fa-circle-dot text-slate-600 text-[9px]"></i><span>${s.name}</span>`;
-        }
+        const statusInfo = siteStatusMap ? siteStatusMap[s.id] : null;
+        updateSitePillState(pill, s, matchCount, statusInfo, activeQuery, false);
       });
     }
 
@@ -451,7 +526,7 @@
         const pill = document.createElement('div');
         pill.id = `pill-${s.id}`;
         pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-400 flex items-center gap-1.5 transition-all';
-        pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${s.name}</span>`;
+        pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${escapeHtml(s.name)}</span>`;
         sitePillsContainer.appendChild(pill);
       });
 
@@ -462,6 +537,8 @@
       }, 100);
 
       const siteMatchesMap = {};
+      const siteStatusMap = {};
+      const sitesById = Object.fromEntries(enabledSites.map(s => [s.id, s]));
 
       try {
         const res = await fetch(`/api/search/stream?query=${encodeURIComponent(query)}`, {
@@ -495,12 +572,12 @@
                   const sr = event.data;
                   const matches = (sr.products || []).length;
                   const pill = document.getElementById(`pill-${sr.site_id}`);
+                  const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
+                  siteStatusMap[sr.site_id] = { status: sr.status || 'success', error: sr.error || '' };
+
                   if (matches > 0) {
                     siteMatchesMap[sr.site_id] = matches;
-                    if (pill) {
-                      pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 flex items-center gap-1.5 shadow-sm shadow-emerald-500/20 animate-pulse';
-                      pill.innerHTML = `<i class="fa-solid fa-check text-emerald-400"></i><span>${sr.site_name}</span><span class="bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">${matches}</span>`;
-                    }
+                    updateSitePillState(pill, siteObj, matches, siteStatusMap[sr.site_id], query, true);
                     sr.products.forEach(p => {
                       p.matched_reference = query;
                       p.site_name = sr.site_name;
@@ -511,16 +588,17 @@
                     totalMatchesBadge.textContent = currentResults.length;
                     resultsSummaryText.textContent = `Streaming results: Found ${currentResults.length} matching items so far...`;
                   } else if (pill) {
-                    pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/40 border border-slate-800/60 text-slate-500 flex items-center gap-1.5';
-                    pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-700"></span><span>${sr.site_name || 'Store'}</span>`;
+                    updateSitePillState(pill, siteObj, 0, siteStatusMap[sr.site_id], query, false);
                   }
                 } else if (event.type === 'done') {
                   clearInterval(timerInterval);
                   const finalElapsed = ((Date.now() - searchStartTime) / 1000).toFixed(1);
                   searchTimer.textContent = `${finalElapsed}s`;
                   totalMatchesBadge.textContent = currentResults.length;
+                  const blockedCount = Object.values(siteStatusMap).filter(st => st.status === 'blocked').length;
+                  const blockedNote = blockedCount > 0 ? ` <span class="text-amber-400/90 text-xs font-medium ml-2">• <i class="fa-solid fa-shield-halved"></i> ${blockedCount} firewall-blocked (click amber pills to open directly)</span>` : '';
                   resultsSummaryText.textContent = `Found ${currentResults.length} matching items across ${enabledSites.length} websites in ${finalElapsed}s for "${query}"`;
-                  searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Search Complete!</span> Found ${currentResults.length} matching watch listings.`;
+                  searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Search Complete!</span> Found ${currentResults.length} matching watch listings.${blockedNote}`;
                   populateFilterDropdowns();
                   updateMarketSnapshot(currentResults, query);
                   if (currentResults.length === 0) {
@@ -545,7 +623,7 @@
         btnStopSearch.classList.add('hidden');
         btnStatusStopSearch.classList.add('hidden');
         document.getElementById('searchSpinner').classList.add('hidden');
-        finalizeSitePills(siteMatchesMap);
+        finalizeSitePills(siteMatchesMap, siteStatusMap, query);
       }
     }
 
@@ -584,13 +662,15 @@
       const enabledSites = currentSites.filter(s => s.enabled);
       const totalRefs = selectedList.length;
       const siteCumulativeMatches = {};
+      const siteStatusMap = {};
+      const sitesById = Object.fromEntries(enabledSites.map(s => [s.id, s]));
 
       sitePillsContainer.innerHTML = '';
       enabledSites.forEach(s => {
         const pill = document.createElement('div');
         pill.id = `pill-${s.id}`;
         pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-400 flex items-center gap-1.5 transition-all';
-        pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${s.name}</span>`;
+        pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${escapeHtml(s.name)}</span>`;
         sitePillsContainer.appendChild(pill);
       });
 
@@ -606,7 +686,7 @@
           const ref = selectedList[i];
           updateProtectedLaunchpad(ref);
           
-          searchStatusText.innerHTML = `Searching Reference <strong class="text-amber-400">${i + 1}/${totalRefs}</strong>: <span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${ref}</span> across ${enabledSites.length} websites...`;
+          searchStatusText.innerHTML = `Searching Reference <strong class="text-amber-400">${i + 1}/${totalRefs}</strong>: <span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(ref)}</span> across ${enabledSites.length} websites...`;
           resultsSummaryText.textContent = `Searching ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
 
           const res = await fetch('/api/search', {
@@ -626,13 +706,18 @@
             if (data.site_results) {
               data.site_results.forEach(sr => {
                 const siteMatches = (sr.products || []).length;
+                const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
+                if (sr.status && sr.status !== 'success') {
+                  siteStatusMap[sr.site_id] = { status: sr.status, error: sr.error || '' };
+                } else if (!siteStatusMap[sr.site_id]) {
+                  siteStatusMap[sr.site_id] = { status: 'success', error: '' };
+                }
                 if (siteMatches > 0) {
                   siteCumulativeMatches[sr.site_id] = (siteCumulativeMatches[sr.site_id] || 0) + siteMatches;
-                  const pill = document.getElementById(`pill-${sr.site_id}`);
-                  if (pill) {
-                    pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 flex items-center gap-1.5 shadow-sm shadow-emerald-500/20';
-                    pill.innerHTML = `<i class="fa-solid fa-check text-emerald-400"></i><span>${sr.site_name}</span><span class="bg-emerald-500 text-slate-950 text-[10px] font-extrabold px-1.5 py-0.2 rounded-full">${siteCumulativeMatches[sr.site_id]}</span>`;
-                  }
+                }
+                const pill = document.getElementById(`pill-${sr.site_id}`);
+                if (pill) {
+                  updateSitePillState(pill, siteObj, siteCumulativeMatches[sr.site_id] || 0, siteStatusMap[sr.site_id], ref, false);
                 }
               });
             }
@@ -645,7 +730,9 @@
         clearInterval(timerInterval);
         const finalElapsed = ((Date.now() - searchStartTime) / 1000).toFixed(1);
         searchTimer.textContent = `${finalElapsed}s`;
-        searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Batch Search Complete!</span> Found ${currentResults.length} matches across ${totalRefs} selected references in ${finalElapsed}s.`;
+        const blockedCount = Object.values(siteStatusMap).filter(st => st.status === 'blocked').length;
+        const blockedNote = blockedCount > 0 ? ` <span class="text-amber-400/90 text-xs font-medium ml-2">• <i class="fa-solid fa-shield-halved"></i> ${blockedCount} firewall-blocked</span>` : '';
+        searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Batch Search Complete!</span> Found ${currentResults.length} matches across ${totalRefs} selected references in ${finalElapsed}s.${blockedNote}`;
         resultsSummaryText.textContent = `Found ${currentResults.length} matching items across ${totalRefs} references in ${finalElapsed}s`;
 
         if (currentResults.length === 0) {
@@ -664,7 +751,7 @@
         btnStopSearch.classList.add('hidden');
         btnStatusStopSearch.classList.add('hidden');
         document.getElementById('searchSpinner').classList.add('hidden');
-        finalizeSitePills(siteCumulativeMatches);
+        finalizeSitePills(siteCumulativeMatches, siteStatusMap, selectedList[0] || '');
       }
     }
 
@@ -815,9 +902,16 @@
       
       const scorePercent = Math.round((p.score || 0.8) * 100);
       const scoreBadgeColor = scorePercent >= 90 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+      const safeTitle = escapeHtml(p.title || 'Watch Listing');
+      const safeSiteName = escapeHtml(p.site_name || 'Dealer');
+      const safeRef = escapeHtml(p.matched_reference || '');
+      const safeVendor = escapeHtml(p.vendor || '');
+      const safePrice = escapeHtml(p.price || 'Inquire');
+      const safeUrl = escapeHtml(safeHttpUrl(p.url));
+      const safeImg = p.image ? escapeHtml(safeHttpUrl(p.image)) : '';
 
-      const imageHtml = p.image 
-        ? `<div class="w-full h-48 bg-slate-900 overflow-hidden relative"><img src="${p.image}" alt="${p.title}" loading="lazy" decoding="async" class="w-full h-full object-contain p-2 group-hover:scale-105 transition duration-300" onerror="this.parentElement.style.display='none'"></div>`
+      const imageHtml = safeImg && safeImg !== '#'
+        ? `<div class="w-full h-48 bg-slate-900 overflow-hidden relative"><img src="${safeImg}" alt="${safeTitle}" loading="lazy" decoding="async" class="w-full h-full object-contain p-2 group-hover:scale-105 transition duration-300" onerror="this.parentElement.style.display='none'"></div>`
         : `<div class="w-full h-24 bg-gradient-to-br from-slate-900 to-slate-950 flex items-center justify-center text-slate-700 text-3xl"><i class="fa-solid fa-clock"></i></div>`;
 
       card.innerHTML = `
@@ -825,37 +919,37 @@
           ${imageHtml}
           <div class="p-5 flex flex-col gap-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-bold text-amber-400 tracking-wider uppercase">${p.site_name || 'Dealer'}</span>
+              <span class="text-[11px] font-bold text-amber-400 tracking-wider uppercase">${safeSiteName}</span>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${scoreBadgeColor}">${scorePercent}% Match</span>
             </div>
 
-            ${p.matched_reference ? `
+            ${safeRef ? `
               <div class="self-start">
                 <span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[10px] font-bold border border-amber-500/30 flex items-center gap-1">
-                  <i class="fa-solid fa-tag text-[8px]"></i> Ref: ${p.matched_reference}
+                  <i class="fa-solid fa-tag text-[8px]"></i> Ref: ${safeRef}
                 </span>
               </div>
             ` : ''}
             
-            <h4 class="text-sm font-bold text-white line-clamp-2 hover:text-amber-300 transition" title="${p.title}">
-              <a href="${p.url}" target="_blank" rel="noopener noreferrer">${p.title}</a>
+            <h4 class="text-sm font-bold text-white line-clamp-2 hover:text-amber-300 transition" title="${safeTitle}">
+              <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>
             </h4>
             
-            ${p.vendor ? `<span class="text-xs text-slate-400">Maker: <strong class="text-slate-300">${p.vendor}</strong></span>` : ''}
+            ${safeVendor ? `<span class="text-xs text-slate-400">Maker: <strong class="text-slate-300">${safeVendor}</strong></span>` : ''}
           </div>
         </div>
 
         <div class="p-5 pt-0 border-t border-slate-800/40 mt-3 flex items-center justify-between gap-2">
           <div class="flex flex-col">
             <span class="text-[10px] text-slate-500 font-medium uppercase tracking-wider">Price</span>
-            <span class="text-base font-extrabold text-amber-400 font-mono">${p.price || 'Inquire'}</span>
+            <span class="text-base font-extrabold text-amber-400 font-mono">${safePrice}</span>
           </div>
           <div class="flex items-center gap-1.5">
-            <button class="btn-copy-card px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition flex items-center gap-1.5 border border-slate-700/60" title="1-Click Copy Listing Summary">
+            <button type="button" class="btn-copy-card px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition flex items-center gap-1.5 border border-slate-700/60" title="1-Click Copy Listing Summary">
               <i class="fa-solid fa-copy text-amber-400"></i>
               <span class="text-[11px]">Copy</span>
             </button>
-            <a href="${p.url}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-950 text-xs font-bold transition flex items-center gap-1.5 border border-slate-700/60">
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-950 text-xs font-bold transition flex items-center gap-1.5 border border-slate-700/60">
               <span>View</span>
               <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
             </a>
@@ -866,7 +960,7 @@
       const copyBtn = card.querySelector('.btn-copy-card');
       if (copyBtn) {
         copyBtn.addEventListener('click', () => {
-          copyListingDetails(p.title, p.price, p.site_name || 'Dealer', p.url, copyBtn);
+          copyListingDetails(p.title, p.price, p.site_name || 'Dealer', safeHttpUrl(p.url), copyBtn);
         });
       }
 
@@ -879,29 +973,35 @@
 
       const scorePercent = Math.round((p.score || 0.8) * 100);
       const scoreBadgeColor = scorePercent >= 90 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+      const safeTitle = escapeHtml(p.title || 'Watch Listing');
+      const safeSiteName = escapeHtml(p.site_name || 'Dealer');
+      const safeRef = escapeHtml(p.matched_reference || '—');
+      const safePrice = escapeHtml(p.price || 'Inquire');
+      const safeUrl = escapeHtml(safeHttpUrl(p.url));
+      const safeImg = p.image ? escapeHtml(safeHttpUrl(p.image)) : '';
 
-      const imageHtml = p.image
-        ? `<img src="${p.image}" alt="${p.title}" loading="lazy" class="w-10 h-10 object-contain rounded-lg bg-slate-900 border border-slate-800 p-0.5" onerror="this.style.display='none'">`
+      const imageHtml = safeImg && safeImg !== '#'
+        ? `<img src="${safeImg}" alt="${safeTitle}" loading="lazy" class="w-10 h-10 object-contain rounded-lg bg-slate-900 border border-slate-800 p-0.5" onerror="this.style.display='none'">`
         : `<div class="w-10 h-10 rounded-lg bg-slate-900 flex items-center justify-center text-slate-600"><i class="fa-solid fa-clock"></i></div>`;
 
       tr.innerHTML = `
         <td class="p-3.5 text-center">${imageHtml}</td>
         <td class="p-3.5 font-bold text-white hover:text-amber-300">
-          <a href="${p.url}" target="_blank" rel="noopener noreferrer" class="line-clamp-1">${p.title}</a>
+          <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="line-clamp-1">${safeTitle}</a>
         </td>
-        <td class="p-3.5 font-mono text-amber-400 font-semibold">${p.matched_reference || '—'}</td>
-        <td class="p-3.5 text-slate-300 font-medium">${p.site_name || 'Dealer'}</td>
-        <td class="p-3.5 font-mono font-extrabold text-amber-400 text-sm whitespace-nowrap">${p.price || 'Inquire'}</td>
+        <td class="p-3.5 font-mono text-amber-400 font-semibold">${safeRef}</td>
+        <td class="p-3.5 text-slate-300 font-medium">${safeSiteName}</td>
+        <td class="p-3.5 font-mono font-extrabold text-amber-400 text-sm whitespace-nowrap">${safePrice}</td>
         <td class="p-3.5 text-center">
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${scoreBadgeColor}">${scorePercent}%</span>
         </td>
         <td class="p-3.5 text-right whitespace-nowrap">
           <div class="flex items-center justify-end gap-1.5">
-            <button class="btn-copy-row px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition flex items-center gap-1 border border-slate-700/60" title="1-Click Copy Listing Summary">
+            <button type="button" class="btn-copy-row px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition flex items-center gap-1 border border-slate-700/60" title="1-Click Copy Listing Summary">
               <i class="fa-solid fa-copy text-amber-400"></i>
               <span class="text-[10px]">Copy</span>
             </button>
-            <a href="${p.url}" target="_blank" rel="noopener noreferrer" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-950 text-xs font-bold transition flex items-center gap-1 border border-slate-700/60">
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-amber-500 text-slate-300 hover:text-slate-950 text-xs font-bold transition flex items-center gap-1 border border-slate-700/60">
               <span>View</span>
               <i class="fa-solid fa-arrow-up-right-from-square text-[9px]"></i>
             </a>
@@ -912,7 +1012,7 @@
       const copyBtn = tr.querySelector('.btn-copy-row');
       if (copyBtn) {
         copyBtn.addEventListener('click', () => {
-          copyListingDetails(p.title, p.price, p.site_name || 'Dealer', p.url, copyBtn);
+          copyListingDetails(p.title, p.price, p.site_name || 'Dealer', safeHttpUrl(p.url), copyBtn);
         });
       }
 
