@@ -35,6 +35,130 @@
       }
     }
 
+    // --- NON-BLOCKING TOAST NOTIFICATIONS ---
+    function showToast(message, type = 'info', durationMs = 3500) {
+      const container = document.getElementById('toastContainer');
+      if (!container) {
+        console.log(`[${type}] ${message}`);
+        return;
+      }
+      const styles = {
+        success: { bg: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200', icon: 'fa-circle-check text-emerald-400' },
+        error:   { bg: 'bg-rose-950/95 border-rose-500/50 text-rose-200',       icon: 'fa-circle-exclamation text-rose-400' },
+        warning: { bg: 'bg-amber-950/95 border-amber-500/50 text-amber-200',    icon: 'fa-triangle-exclamation text-amber-400' },
+        info:    { bg: 'bg-slate-900/95 border-blue-500/40 text-slate-100',     icon: 'fa-circle-info text-blue-400' }
+      }[type] || { bg: 'bg-slate-900/95 border-slate-700 text-slate-100', icon: 'fa-circle-info text-amber-400' };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-2xl backdrop-blur-md flex items-center justify-between gap-3 text-xs font-semibold transition-all duration-300 ${styles.bg}`;
+      toast.innerHTML = `
+        <div class="flex items-center gap-2.5">
+          <i class="fa-solid ${styles.icon} text-sm"></i>
+          <span>${escapeHtml(message)}</span>
+        </div>
+        <button type="button" class="text-slate-400 hover:text-white transition p-0.5" aria-label="Dismiss">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      `;
+      const dismiss = () => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 250);
+      };
+      toast.querySelector('button').addEventListener('click', dismiss);
+      container.appendChild(toast);
+      setTimeout(dismiss, durationMs);
+    }
+
+    // --- PERSISTED UI PREFERENCES & RECENT SEARCH HISTORY ---
+    const UI_PREFS_KEY = 'vicho_ui_prefs_v1';
+    const RECENT_SEARCHES_KEY = 'vicho_recent_searches_v1';
+
+    function loadUiPrefs() {
+      try {
+        return JSON.parse(localStorage.getItem(UI_PREFS_KEY) || '{}') || {};
+      } catch {
+        return {};
+      }
+    }
+
+    function saveUiPrefs() {
+      try {
+        const prefs = {
+          viewMode: currentViewMode,
+          sortBy: sortSelect ? sortSelect.value : 'score',
+          pricedOnly: filterPricedOnly ? filterPricedOnly.checked : false,
+          boxPapers: filterBoxPapers ? filterBoxPapers.checked : false,
+          deduplicate: filterDeduplicate ? filterDeduplicate.checked : true
+        };
+        localStorage.setItem(UI_PREFS_KEY, JSON.stringify(prefs));
+      } catch {}
+    }
+
+    function applySavedUiPrefs() {
+      const prefs = loadUiPrefs();
+      if (prefs.viewMode === 'table' || prefs.viewMode === 'grid') {
+        setViewMode(prefs.viewMode, false);
+      }
+      if (prefs.sortBy && sortSelect) {
+        sortSelect.value = prefs.sortBy;
+      }
+      if (typeof prefs.pricedOnly === 'boolean' && filterPricedOnly) {
+        filterPricedOnly.checked = prefs.pricedOnly;
+      }
+      if (typeof prefs.boxPapers === 'boolean' && filterBoxPapers) {
+        filterBoxPapers.checked = prefs.boxPapers;
+      }
+      if (typeof prefs.deduplicate === 'boolean' && filterDeduplicate) {
+        filterDeduplicate.checked = prefs.deduplicate;
+      }
+    }
+
+    function getRecentSearches() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || '[]');
+        return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function recordRecentSearch(query) {
+      const clean = (query || '').trim();
+      if (!clean) return;
+      try {
+        const existing = getRecentSearches().filter(q => q.toLowerCase() !== clean.toLowerCase());
+        existing.unshift(clean);
+        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(existing.slice(0, 8)));
+        renderRecentSearches();
+      } catch {}
+    }
+
+    function renderRecentSearches() {
+      const bar = document.getElementById('recentSearchesBar');
+      const list = document.getElementById('recentSearchesList');
+      if (!bar || !list) return;
+      const items = getRecentSearches();
+      if (items.length === 0) {
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      list.innerHTML = '';
+      items.forEach(q => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'px-2.5 py-0.5 rounded-full bg-slate-800/80 hover:bg-amber-500/20 border border-slate-700/80 hover:border-amber-500/40 text-slate-300 hover:text-amber-300 font-mono transition';
+        btn.textContent = q;
+        btn.addEventListener('click', () => {
+          searchInput.value = q;
+          btnClearSearch.classList.remove('hidden');
+          executeSearch(q);
+        });
+        list.appendChild(btn);
+      });
+    }
+
 // State
     let currentSites = [];
     let currentReferences = []; // list of string refs
@@ -157,7 +281,18 @@
       if (btnWP) btnWP.href = `https://www.watchpatrol.net/?query=${qEncoded}`;
     }
 
+    // Collector Quick Filter DOM Elements
+    const filterPricedOnly = document.getElementById('filterPricedOnly');
+    const filterBoxPapers = document.getElementById('filterBoxPapers');
+    const filterDeduplicate = document.getElementById('filterDeduplicate');
+    const filterMinPrice = document.getElementById('filterMinPrice');
+    const filterMaxPrice = document.getElementById('filterMaxPrice');
+    const btnResetResultFilters = document.getElementById('btnResetResultFilters');
+    const btnClearHistory = document.getElementById('btnClearHistory');
+
     async function init() {
+      applySavedUiPrefs();
+      renderRecentSearches();
       fetchVersion();
       await fetchSites();
       await fetchReferences();
@@ -306,9 +441,10 @@
         currentReferences = Array.isArray(data) ? data : (data.references || currentReferences.filter(r => r !== ref));
         selectedReferences.delete(ref);
         updateReferencesUI();
+        showToast(`Removed "${ref}" from watchlist.`, 'info');
       } catch (err) {
         console.error('Failed to delete reference:', err);
-        alert(`Failed to delete reference: ${err.message}`);
+        showToast(`Failed to delete reference: ${err.message}`, 'error');
       }
     }
 
@@ -489,9 +625,47 @@
       document.getElementById('searchSpinner').classList.add('hidden');
     }
 
+    // Shared SSE stream reader for both single and batch searches
+    async function streamQuerySse(query, signal, onSiteResult) {
+      const res = await fetch(`/api/search/stream?query=${encodeURIComponent(query)}`, {
+        credentials: 'same-origin',
+        signal
+      });
+      if (!res.ok) {
+        throw new Error(`Server returned HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop();
+
+        for (const chunk of chunks) {
+          const lines = chunk.split('\n');
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            try {
+              const event = JSON.parse(line.slice(6));
+              if (event.type === 'site_result' && event.data) {
+                onSiteResult(event.data);
+              }
+            } catch (err) {
+              console.error('SSE Chunk parse error:', err);
+            }
+          }
+        }
+      }
+    }
+
     // Single Query Execution
     async function executeSearch(query) {
       if (!query) return;
+      recordRecentSearch(query);
       updateProtectedLaunchpad(query);
       if (isSearching || isBatchRunning) {
         stopSearch();
@@ -541,80 +715,43 @@
       const sitesById = Object.fromEntries(enabledSites.map(s => [s.id, s]));
 
       try {
-        const res = await fetch(`/api/search/stream?query=${encodeURIComponent(query)}`, {
-          credentials: 'same-origin',
-          signal: searchAbortController.signal
+        await streamQuerySse(query, searchAbortController.signal, (sr) => {
+          const matches = (sr.products || []).length;
+          const pill = document.getElementById(`pill-${sr.site_id}`);
+          const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
+          siteStatusMap[sr.site_id] = { status: sr.status || 'success', error: sr.error || '' };
+
+          if (matches > 0) {
+            siteMatchesMap[sr.site_id] = matches;
+            updateSitePillState(pill, siteObj, matches, siteStatusMap[sr.site_id], query, true);
+            sr.products.forEach(p => {
+              p.matched_reference = query;
+              p.site_name = sr.site_name;
+              p.site_url = sr.site_url;
+              currentResults.push(p);
+              appendResultCard(p, query);
+            });
+            totalMatchesBadge.textContent = currentResults.length;
+            resultsSummaryText.textContent = `Streaming results: Found ${currentResults.length} matching items so far...`;
+          } else if (pill) {
+            updateSitePillState(pill, siteObj, 0, siteStatusMap[sr.site_id], query, false);
+          }
         });
 
-        if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status}`);
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const chunks = buffer.split('\n\n');
-          buffer = chunks.pop();
-
-          for (const chunk of chunks) {
-            const lines = chunk.split('\n');
-            for (const line of lines) {
-              if (!line.startsWith('data: ')) continue;
-              try {
-                const event = JSON.parse(line.slice(6));
-                if (event.type === 'site_result') {
-                  const sr = event.data;
-                  const matches = (sr.products || []).length;
-                  const pill = document.getElementById(`pill-${sr.site_id}`);
-                  const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
-                  siteStatusMap[sr.site_id] = { status: sr.status || 'success', error: sr.error || '' };
-
-                  if (matches > 0) {
-                    siteMatchesMap[sr.site_id] = matches;
-                    updateSitePillState(pill, siteObj, matches, siteStatusMap[sr.site_id], query, true);
-                    sr.products.forEach(p => {
-                      p.matched_reference = query;
-                      p.site_name = sr.site_name;
-                      p.site_url = sr.site_url;
-                      currentResults.push(p);
-                      appendResultCard(p);
-                    });
-                    totalMatchesBadge.textContent = currentResults.length;
-                    resultsSummaryText.textContent = `Streaming results: Found ${currentResults.length} matching items so far...`;
-                  } else if (pill) {
-                    updateSitePillState(pill, siteObj, 0, siteStatusMap[sr.site_id], query, false);
-                  }
-                } else if (event.type === 'done') {
-                  clearInterval(timerInterval);
-                  const finalElapsed = ((Date.now() - searchStartTime) / 1000).toFixed(1);
-                  searchTimer.textContent = `${finalElapsed}s`;
-                  totalMatchesBadge.textContent = currentResults.length;
-                  const blockedCount = Object.values(siteStatusMap).filter(st => st.status === 'blocked').length;
-                  const blockedNote = blockedCount > 0 ? ` <span class="text-amber-400/90 text-xs font-medium ml-2">• <i class="fa-solid fa-shield-halved"></i> ${blockedCount} firewall-blocked (click amber pills to open directly)</span>` : '';
-                  resultsSummaryText.textContent = `Found ${currentResults.length} matching items across ${enabledSites.length} websites in ${finalElapsed}s for "${query}"`;
-                  searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Search Complete!</span> Found ${currentResults.length} matching watch listings.${blockedNote}`;
-                  populateFilterDropdowns();
-                  updateMarketSnapshot(currentResults, query);
-                  if (currentResults.length === 0) {
-                    noMatchesState.classList.remove('hidden');
-                  }
-                }
-              } catch (err) {
-                console.error('SSE Chunk parse error:', err);
-              }
-            }
-          }
-        }
+        clearInterval(timerInterval);
+        const finalElapsed = ((Date.now() - searchStartTime) / 1000).toFixed(1);
+        searchTimer.textContent = `${finalElapsed}s`;
+        const blockedCount = Object.values(siteStatusMap).filter(st => st.status === 'blocked').length;
+        const blockedNote = blockedCount > 0 ? ` <span class="text-amber-400/90 text-xs font-medium ml-2">• <i class="fa-solid fa-shield-halved"></i> ${blockedCount} firewall-blocked (click amber pills to open directly)</span>` : '';
+        resultsSummaryText.textContent = `Found ${currentResults.length} matching items across ${enabledSites.length} websites in ${finalElapsed}s for "${query}"`;
+        searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Search Complete!</span> Found ${currentResults.length} matching watch listings.${blockedNote}`;
+        populateFilterDropdowns();
+        // Auto-apply saved sort order & collector filters now that streaming is complete
+        renderResults(query);
       } catch (e) {
         if (e.name !== 'AbortError') {
           console.error('Search error:', e);
-          alert('Search encountered an error: ' + e.message);
+          showToast('Search encountered an error: ' + e.message, 'error');
         }
       } finally {
         isSearching = false;
@@ -627,11 +764,11 @@
       }
     }
 
-    // Batch Search Execution for Selected References
+    // Batch Search Execution for Selected References (Full SSE Streaming)
     async function executeSelectedBatchSearch() {
       const selectedList = Array.from(selectedReferences);
       if (selectedList.length === 0) {
-        alert('Please select at least one watch reference from your watchlist.');
+        showToast('Select at least one watch reference from your watchlist first.', 'warning');
         return;
       }
 
@@ -686,45 +823,34 @@
           const ref = selectedList[i];
           updateProtectedLaunchpad(ref);
           
-          searchStatusText.innerHTML = `Searching Reference <strong class="text-amber-400">${i + 1}/${totalRefs}</strong>: <span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(ref)}</span> across ${enabledSites.length} websites...`;
-          resultsSummaryText.textContent = `Searching ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
+          searchStatusText.innerHTML = `Streaming Reference <strong class="text-amber-400">${i + 1}/${totalRefs}</strong>: <span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(ref)}</span> across ${enabledSites.length} websites...`;
+          resultsSummaryText.textContent = `Streaming ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
 
-          const res = await fetch('/api/search', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: ref }),
-            signal: searchAbortController.signal
-          });
-
-          if (res.ok) {
-            const data = await res.json();
-            const prods = data.all_products || [];
-            prods.forEach(p => { p.matched_reference = ref; });
-            currentResults.push(...prods);
-
-            if (data.site_results) {
-              data.site_results.forEach(sr => {
-                const siteMatches = (sr.products || []).length;
-                const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
-                if (sr.status && sr.status !== 'success') {
-                  siteStatusMap[sr.site_id] = { status: sr.status, error: sr.error || '' };
-                } else if (!siteStatusMap[sr.site_id]) {
-                  siteStatusMap[sr.site_id] = { status: 'success', error: '' };
-                }
-                if (siteMatches > 0) {
-                  siteCumulativeMatches[sr.site_id] = (siteCumulativeMatches[sr.site_id] || 0) + siteMatches;
-                }
-                const pill = document.getElementById(`pill-${sr.site_id}`);
-                if (pill) {
-                  updateSitePillState(pill, siteObj, siteCumulativeMatches[sr.site_id] || 0, siteStatusMap[sr.site_id], ref, false);
-                }
-              });
+          await streamQuerySse(ref, searchAbortController.signal, (sr) => {
+            const siteMatches = (sr.products || []).length;
+            const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
+            if (sr.status && sr.status !== 'success') {
+              siteStatusMap[sr.site_id] = { status: sr.status, error: sr.error || '' };
+            } else if (!siteStatusMap[sr.site_id]) {
+              siteStatusMap[sr.site_id] = { status: 'success', error: '' };
             }
-
-            totalMatchesBadge.textContent = currentResults.length;
-            renderResults();
-          }
+            if (siteMatches > 0) {
+              siteCumulativeMatches[sr.site_id] = (siteCumulativeMatches[sr.site_id] || 0) + siteMatches;
+              sr.products.forEach(p => {
+                p.matched_reference = ref;
+                p.site_name = sr.site_name;
+                p.site_url = sr.site_url;
+                currentResults.push(p);
+                appendResultCard(p, `Watchlist (${totalRefs} refs)`);
+              });
+              totalMatchesBadge.textContent = currentResults.length;
+              resultsSummaryText.textContent = `Streaming ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
+            }
+            const pill = document.getElementById(`pill-${sr.site_id}`);
+            if (pill) {
+              updateSitePillState(pill, siteObj, siteCumulativeMatches[sr.site_id] || 0, siteStatusMap[sr.site_id], ref, siteMatches > 0);
+            }
+          });
         }
 
         clearInterval(timerInterval);
@@ -735,14 +861,12 @@
         searchStatusText.innerHTML = `<span class="text-emerald-400 font-bold"><i class="fa-solid fa-check-circle"></i> Batch Search Complete!</span> Found ${currentResults.length} matches across ${totalRefs} selected references in ${finalElapsed}s.${blockedNote}`;
         resultsSummaryText.textContent = `Found ${currentResults.length} matching items across ${totalRefs} references in ${finalElapsed}s`;
 
-        if (currentResults.length === 0) {
-          noMatchesState.classList.remove('hidden');
-        }
-
         populateFilterDropdowns();
+        renderResults(`Watchlist (${totalRefs} refs)`);
       } catch (e) {
         if (e.name !== 'AbortError') {
           console.error('Batch search error:', e);
+          showToast('Batch search error: ' + e.message, 'error');
         }
       } finally {
         isBatchRunning = false;
@@ -812,19 +936,20 @@
       btnViewTable.addEventListener('click', () => setViewMode('table'));
     }
 
-    function setViewMode(mode) {
+    function setViewMode(mode, persist = true) {
       currentViewMode = mode;
       if (mode === 'grid') {
-        btnViewGrid.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 flex items-center gap-1.5 transition font-bold';
-        btnViewTable.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-white flex items-center gap-1.5 transition';
-        resultsGrid.classList.remove('hidden');
-        resultsTableContainer.classList.add('hidden');
+        if (btnViewGrid) btnViewGrid.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 flex items-center gap-1.5 transition font-bold';
+        if (btnViewTable) btnViewTable.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-white flex items-center gap-1.5 transition';
+        if (resultsGrid) resultsGrid.classList.remove('hidden');
+        if (resultsTableContainer) resultsTableContainer.classList.add('hidden');
       } else {
-        btnViewTable.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 flex items-center gap-1.5 transition font-bold';
-        btnViewGrid.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-white flex items-center gap-1.5 transition';
-        resultsGrid.classList.add('hidden');
-        resultsTableContainer.classList.remove('hidden');
+        if (btnViewTable) btnViewTable.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 flex items-center gap-1.5 transition font-bold';
+        if (btnViewGrid) btnViewGrid.className = 'px-2.5 py-1 rounded-lg text-slate-400 hover:text-white flex items-center gap-1.5 transition';
+        if (resultsGrid) resultsGrid.classList.add('hidden');
+        if (resultsTableContainer) resultsTableContainer.classList.remove('hidden');
       }
+      if (persist) saveUiPrefs();
     }
 
     function extractNumericPrice(priceStr) {
@@ -1032,10 +1157,17 @@
       updateMarketSnapshot(currentResults, activeQuery);
     }
 
+    const BOX_PAPERS_REGEX = /\b(box\s*(&|and|\+)\s*papers?|full\s*set|complete\s*set|b\s*&\s*p|warranty\s*card|guarantee\s*card|with\s*papers?)\b/i;
+
     function getFilteredAndSortedResults() {
       const filterRef = filterRefSelect ? filterRefSelect.value : 'all';
       const filterStore = filterStoreSelect ? filterStoreSelect.value : 'all';
       const sortBy = sortSelect ? sortSelect.value : 'score';
+      const pricedOnly = filterPricedOnly ? filterPricedOnly.checked : false;
+      const boxPapersOnly = filterBoxPapers ? filterBoxPapers.checked : false;
+      const deduplicate = filterDeduplicate ? filterDeduplicate.checked : false;
+      const minPriceVal = filterMinPrice && filterMinPrice.value !== '' ? parseFloat(filterMinPrice.value) : null;
+      const maxPriceVal = filterMaxPrice && filterMaxPrice.value !== '' ? parseFloat(filterMaxPrice.value) : null;
 
       let filtered = [...currentResults];
 
@@ -1045,6 +1177,36 @@
 
       if (filterStore !== 'all') {
         filtered = filtered.filter(p => p.site_name === filterStore);
+      }
+
+      if (pricedOnly || minPriceVal !== null || maxPriceVal !== null) {
+        filtered = filtered.filter(p => {
+          const num = extractNumericPrice(p.price);
+          if (num === null || num <= 0) return false;
+          if (minPriceVal !== null && !isNaN(minPriceVal) && num < minPriceVal) return false;
+          if (maxPriceVal !== null && !isNaN(maxPriceVal) && num > maxPriceVal) return false;
+          return true;
+        });
+      }
+
+      if (boxPapersOnly) {
+        filtered = filtered.filter(p => BOX_PAPERS_REGEX.test(p.title || ''));
+      }
+
+      if (deduplicate) {
+        const seenUrls = new Set();
+        const seenKeys = new Set();
+        filtered = filtered.filter(p => {
+          const normUrl = (p.url || '').split('?')[0].toLowerCase().replace(/\/+$/, '');
+          const normTitle = (p.title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+          const normKey = `${(p.site_name || '').toLowerCase()}::${normTitle}::${extractNumericPrice(p.price) || ''}`;
+          if ((normUrl && seenUrls.has(normUrl)) || seenKeys.has(normKey)) {
+            return false;
+          }
+          if (normUrl) seenUrls.add(normUrl);
+          seenKeys.add(normKey);
+          return true;
+        });
       }
 
       if (sortBy === 'price_asc') {
@@ -1073,13 +1235,18 @@
         filtered.sort((a, b) => (b.score || 0) - (a.score || 0));
       }
 
+      const hasExtraFilter = filterRef !== 'all' || filterStore !== 'all' || pricedOnly || boxPapersOnly || minPriceVal !== null || maxPriceVal !== null;
+      if (btnResetResultFilters) {
+        btnResetResultFilters.classList.toggle('hidden', !hasExtraFilter);
+      }
+
       return filtered;
     }
 
     function exportCurrentResultsToCsv() {
       const rows = getFilteredAndSortedResults();
       if (rows.length === 0) {
-        alert('No search results to export yet. Run a search first.');
+        showToast('No search results to export yet. Run a search first.', 'warning');
         return;
       }
 
@@ -1116,15 +1283,22 @@
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      showToast(`Exported ${rows.length} listing(s) to CSV.`, 'success');
     }
 
-    function renderResults() {
+    function renderResults(activeQuery = '') {
       resultsGrid.innerHTML = '';
       if (resultsTableBody) resultsTableBody.innerHTML = '';
       const filtered = getFilteredAndSortedResults();
 
+      if (totalMatchesBadge) {
+        totalMatchesBadge.textContent = filtered.length === currentResults.length
+          ? `${filtered.length}`
+          : `${filtered.length} / ${currentResults.length}`;
+      }
+
       // Update Market Valuation Snapshot with active filtered listings
-      updateMarketSnapshot(filtered);
+      updateMarketSnapshot(filtered, activeQuery);
 
       if (filtered.length === 0) {
         noMatchesState.classList.remove('hidden');
@@ -1174,9 +1348,9 @@
           currentReferences = Array.isArray(data) ? data : (data.references || []);
           selectedReferences = new Set(currentReferences);
           updateReferencesUI();
-          alert(`Synced ${data.count} references from Google Doc!`);
+          showToast(`Synced ${data.count} references from Google Doc!`, 'success');
         } catch (e) {
-          alert(`Failed to sync references: ${e.message}`);
+          showToast(`Failed to sync references: ${e.message}`, 'error');
         } finally {
           btnSyncRefGdoc.innerHTML = '<i class="fa-brands fa-google-drive text-emerald-400"></i><span>Sync Doc</span>';
         }
@@ -1214,8 +1388,9 @@
           selectedReferences.add(ref);
           inlineAddRefInput.value = '';
           updateReferencesUI();
+          showToast(`Added "${ref}" to watchlist.`, 'success');
         } catch (e) {
-          alert(`Failed to add reference: ${e.message}`);
+          showToast(`Failed to add reference: ${e.message}`, 'error');
         }
       });
 
@@ -1261,8 +1436,9 @@
           updateReferencesUI();
           refEditorContainer.classList.add('hidden');
           refEditorToggleText.textContent = 'Edit Full List';
+          showToast(`Saved ${currentReferences.length} watchlist reference(s).`, 'success');
         } catch (e) {
-          alert(`Failed to save references: ${e.message}`);
+          showToast(`Failed to save references: ${e.message}`, 'error');
         }
       });
 
@@ -1274,8 +1450,9 @@
           selectedReferences = new Set(); // None selected by default
           rawRefsTextarea.value = currentReferences.join('\n');
           updateReferencesUI();
+          showToast(`Reloaded ${currentReferences.length} references from Google Doc.`, 'success');
         } catch (e) {
-          alert(e.message);
+          showToast(`Failed to sync references: ${e.message}`, 'error');
         }
       });
 
@@ -1283,24 +1460,26 @@
       btnInlineAdd.addEventListener('click', async () => {
         const url = inlineAddUrl.value.trim();
         if (!url) {
-          alert('Please enter a website URL');
+          showToast('Please enter a website URL.', 'warning');
           return;
         }
         try {
           const res = await fetch('/api/sites', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ url })
           });
           if (res.ok) {
             inlineAddUrl.value = '';
             await fetchSites();
+            showToast(`Added ${url} to searched websites.`, 'success');
           } else {
             const err = await res.json();
-            alert(`Error: ${err.detail || 'Could not add site'}`);
+            showToast(`Error: ${err.detail || 'Could not add site'}`, 'error');
           }
         } catch (e) {
-          alert(e.message);
+          showToast(`Error: ${e.message}`, 'error');
         }
       });
 
@@ -1315,7 +1494,7 @@
             rawSitesTextarea.value = data.raw_text || '';
             rawSitesTextarea.focus();
           } catch (e) {
-            alert(`Failed to load websites list: ${e.message}`);
+            showToast(`Failed to load websites list: ${e.message}`, 'error');
           }
         }
       });
@@ -1338,11 +1517,11 @@
             throw new Error(err.detail || `HTTP ${res.status}`);
           }
           const data = await res.json();
-          alert(`Saved! Now searching across ${data.count} websites.`);
+          showToast(`Saved! Now searching across ${data.count} websites.`, 'success');
           inlineEditorContainer.classList.add('hidden');
           await fetchSites();
         } catch (e) {
-          alert(`Failed to save: ${e.message}`);
+          showToast(`Failed to save: ${e.message}`, 'error');
         }
       });
 
@@ -1357,10 +1536,10 @@
           btnSyncGdoc.innerHTML = '<i class="fa-solid fa-spinner animate-spin"></i> Syncing...';
           const res = await fetch('/api/sites/sync-gdoc', { method: 'POST' });
           const data = await res.json();
-          alert(`Google Doc synced successfully! Loaded ${data.count} websites.`);
+          showToast(`Google Doc synced! Loaded ${data.count} websites.`, 'success');
           await fetchSites();
         } catch (e) {
-          alert(`Sync error: ${e.message}`);
+          showToast(`Sync error: ${e.message}`, 'error');
         } finally {
           btnSyncGdoc.innerHTML = '<i class="fa-brands fa-google-drive text-emerald-400"></i><span class="hidden sm:inline">Sync Websites Doc</span>';
         }
@@ -1400,10 +1579,56 @@
       siteFilterInput.addEventListener('input', renderQuickChips);
       if (refFilterInput) refFilterInput.addEventListener('input', updateReferencesUI);
 
-      // Filters
-      filterRefSelect.addEventListener('change', renderResults);
-      filterStoreSelect.addEventListener('change', renderResults);
-      sortSelect.addEventListener('change', renderResults);
+      // Filters & Collector Quick Filters
+      filterRefSelect.addEventListener('change', () => renderResults());
+      filterStoreSelect.addEventListener('change', () => renderResults());
+      sortSelect.addEventListener('change', () => {
+        saveUiPrefs();
+        renderResults();
+      });
+
+      if (filterPricedOnly) {
+        filterPricedOnly.addEventListener('change', () => {
+          saveUiPrefs();
+          renderResults();
+        });
+      }
+      if (filterBoxPapers) {
+        filterBoxPapers.addEventListener('change', () => {
+          saveUiPrefs();
+          renderResults();
+        });
+      }
+      if (filterDeduplicate) {
+        filterDeduplicate.addEventListener('change', () => {
+          saveUiPrefs();
+          renderResults();
+        });
+      }
+      if (filterMinPrice) filterMinPrice.addEventListener('input', () => renderResults());
+      if (filterMaxPrice) filterMaxPrice.addEventListener('input', () => renderResults());
+
+      if (btnResetResultFilters) {
+        btnResetResultFilters.addEventListener('click', () => {
+          if (filterRefSelect) filterRefSelect.value = 'all';
+          if (filterStoreSelect) filterStoreSelect.value = 'all';
+          if (filterPricedOnly) filterPricedOnly.checked = false;
+          if (filterBoxPapers) filterBoxPapers.checked = false;
+          if (filterMinPrice) filterMinPrice.value = '';
+          if (filterMaxPrice) filterMaxPrice.value = '';
+          saveUiPrefs();
+          renderResults();
+          showToast('Filters reset.', 'info');
+        });
+      }
+
+      if (btnClearHistory) {
+        btnClearHistory.addEventListener('click', () => {
+          try { localStorage.removeItem(RECENT_SEARCHES_KEY); } catch {}
+          renderRecentSearches();
+          showToast('Recent search history cleared.', 'info');
+        });
+      }
 
       // Export CSV (Client-Side from current filtered/sorted results)
       btnExportCsv.addEventListener('click', exportCurrentResultsToCsv);
@@ -1434,16 +1659,16 @@
             body: JSON.stringify(payload)
           });
           if (res.ok) {
-            alert('Website added successfully!');
+            showToast('Website added successfully!', 'success');
             addSiteForm.reset();
             await fetchSites();
             switchTab('list');
           } else {
             const err = await res.json();
-            alert(`Error: ${err.detail || 'Could not add website'}`);
+            showToast(`Error: ${err.detail || 'Could not add website'}`, 'error');
           }
         } catch (err) {
-          alert(`Error: ${err.message}`);
+          showToast(`Error: ${err.message}`, 'error');
         }
       });
 
@@ -1451,7 +1676,7 @@
       btnRunBulkImport.addEventListener('click', async () => {
         const text = bulkImportTextarea.value.trim();
         if (!text) {
-          alert('Please paste some website URLs first.');
+          showToast('Please paste some website URLs first.', 'warning');
           return;
         }
 
@@ -1468,12 +1693,12 @@
           }
           const data = await res.json();
           const importedCount = data.added_count ?? data.count ?? 0;
-          alert(`Successfully imported ${importedCount} new website(s)!`);
+          showToast(`Successfully imported ${importedCount} new website(s)!`, 'success');
           bulkImportTextarea.value = '';
           await fetchSites();
           switchTab('list');
         } catch (err) {
-          alert(`Failed to import: ${err.message}`);
+          showToast(`Failed to import: ${err.message}`, 'error');
         }
       });
     }
