@@ -265,6 +265,17 @@ def extract_file_id(url_or_id: Optional[str], default: str) -> str:
         return url_or_id.strip()
     return default
 
+def _site_match_key(url: str) -> str:
+    try:
+        parsed = urllib.parse.urlparse(clean_url(url))
+        host = (parsed.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = (parsed.path or "").rstrip("/").lower()
+        return f"{host}{path}"
+    except Exception:
+        return clean_url(url).lower()
+
 def sync_from_google_drive(doc_url_or_id: Optional[str] = None) -> Dict[str, Any]:
     file_id = extract_file_id(doc_url_or_id, DEFAULT_GDOC_FILE_ID)
     url = f"https://drive.google.com/uc?export=download&id={file_id}"
@@ -280,17 +291,49 @@ def sync_from_google_drive(doc_url_or_id: Optional[str] = None) -> Dict[str, Any
             if valid_urls:
                 if not any("lvmwtimepieces" in u for u in valid_urls):
                     valid_urls.insert(0, "https://lvmwtimepieces.com")
-                    
-                # Deduplicate and sort
+
+                # Preserve tuned metadata (name, custom_search_url, platform, category, enabled, currency)
+                existing_sites = load_sites()
+                existing_by_key: Dict[str, Dict] = {}
+                existing_by_host: Dict[str, Dict] = {}
+                for es in existing_sites:
+                    es_url = es.get("url", "")
+                    if not es_url:
+                        continue
+                    existing_by_key[_site_match_key(es_url)] = es
+                    es_host = urllib.parse.urlparse(clean_url(es_url)).netloc.lower().removeprefix("www.")
+                    if es_host and es_host not in existing_by_host:
+                        existing_by_host[es_host] = es
+
                 seen = set()
                 new_sites = []
+                used_ids = set()
                 for idx, clean in enumerate(valid_urls):
-                    if clean and clean not in seen and "." in clean:
-                        seen.add(clean)
+                    if not clean or "." not in clean:
+                        continue
+                    match_key = _site_match_key(clean)
+                    if match_key in seen:
+                        continue
+                    seen.add(match_key)
+
+                    host_only = urllib.parse.urlparse(clean_url(clean)).netloc.lower().removeprefix("www.")
+                    prev = existing_by_key.get(match_key) or existing_by_host.get(host_only)
+                    if prev:
+                        merged = dict(prev)
+                        merged["url"] = clean
+                        if not merged.get("id") or merged["id"] in used_ids:
+                            merged["id"] = f"site-{idx+1:03d}"
+                        used_ids.add(merged["id"])
+                        new_sites.append(merged)
+                    else:
                         name = extract_name_from_url(clean)
                         is_shopify = any(dom in clean.lower() for dom in KNOWN_SHOPIFY_DOMAINS)
+                        new_id = f"site-{idx+1:03d}"
+                        while new_id in used_ids:
+                            new_id = f"site-{str(uuid.uuid4())[:6]}"
+                        used_ids.add(new_id)
                         new_sites.append({
-                            "id": f"site-{idx+1:03d}",
+                            "id": new_id,
                             "name": name,
                             "url": clean,
                             "enabled": True,

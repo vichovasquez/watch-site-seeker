@@ -87,6 +87,8 @@
         const prefs = {
           viewMode: currentViewMode,
           sortBy: sortSelect ? sortSelect.value : 'score',
+          sortField: activeSortField,
+          sortDir: activeSortDir,
           pricedOnly: filterPricedOnly ? filterPricedOnly.checked : false,
           boxPapers: filterBoxPapers ? filterBoxPapers.checked : false,
           deduplicate: filterDeduplicate ? filterDeduplicate.checked : true
@@ -100,9 +102,15 @@
       if (prefs.viewMode === 'table' || prefs.viewMode === 'grid') {
         setViewMode(prefs.viewMode, false);
       }
-      if (prefs.sortBy && sortSelect) {
+      if (prefs.sortField && ['title', 'ref', 'store', 'price', 'score'].includes(prefs.sortField)) {
+        activeSortField = prefs.sortField;
+        activeSortDir = prefs.sortDir === 'asc' ? 'asc' : 'desc';
+        syncDropdownFromSort();
+      } else if (prefs.sortBy && sortSelect) {
         sortSelect.value = prefs.sortBy;
+        syncSortFromDropdown(prefs.sortBy);
       }
+      updateTableSortIndicators();
       if (typeof prefs.pricedOnly === 'boolean' && filterPricedOnly) {
         filterPricedOnly.checked = prefs.pricedOnly;
       }
@@ -1177,10 +1185,57 @@
 
     const BOX_PAPERS_REGEX = /\b(box\s*(&|and|\+)\s*papers?|full\s*set|complete\s*set|b\s*&\s*p|warranty\s*card|guarantee\s*card|with\s*papers?)\b/i;
 
+    // Unified Sort State (synced between Sort dropdown and clickable Table column headers)
+    let activeSortField = 'score';
+    let activeSortDir = 'desc';
+
+    function syncSortFromDropdown(val) {
+      if (val === 'price_asc') {
+        activeSortField = 'price'; activeSortDir = 'asc';
+      } else if (val === 'price_desc') {
+        activeSortField = 'price'; activeSortDir = 'desc';
+      } else if (val === 'store') {
+        activeSortField = 'store'; activeSortDir = 'asc';
+      } else if (val === 'ref') {
+        activeSortField = 'ref'; activeSortDir = 'asc';
+      } else {
+        activeSortField = 'score'; activeSortDir = 'desc';
+      }
+    }
+
+    function syncDropdownFromSort() {
+      if (!sortSelect) return;
+      if (activeSortField === 'price' && activeSortDir === 'asc') sortSelect.value = 'price_asc';
+      else if (activeSortField === 'price' && activeSortDir === 'desc') sortSelect.value = 'price_desc';
+      else if (activeSortField === 'store' && activeSortDir === 'asc') sortSelect.value = 'store';
+      else if (activeSortField === 'ref' && activeSortDir === 'asc') sortSelect.value = 'ref';
+      else if (activeSortField === 'score' && activeSortDir === 'desc') sortSelect.value = 'score';
+    }
+
+    function updateTableSortIndicators() {
+      const headers = document.querySelectorAll('#resultsTableContainer th[data-sort-field]');
+      headers.forEach(th => {
+        const field = th.getAttribute('data-sort-field');
+        const icon = th.querySelector('.sort-icon');
+        if (field === activeSortField) {
+          th.classList.add('text-amber-300');
+          th.setAttribute('aria-sort', activeSortDir === 'asc' ? 'ascending' : 'descending');
+          if (icon) {
+            icon.className = `fa-solid ${activeSortDir === 'asc' ? 'fa-sort-up' : 'fa-sort-down'} text-amber-400 sort-icon`;
+          }
+        } else {
+          th.classList.remove('text-amber-300');
+          th.removeAttribute('aria-sort');
+          if (icon) {
+            icon.className = 'fa-solid fa-sort text-slate-600 sort-icon';
+          }
+        }
+      });
+    }
+
     function getFilteredAndSortedResults() {
       const filterRef = filterRefSelect ? filterRefSelect.value : 'all';
       const filterStore = filterStoreSelect ? filterStoreSelect.value : 'all';
-      const sortBy = sortSelect ? sortSelect.value : 'score';
       const pricedOnly = filterPricedOnly ? filterPricedOnly.checked : false;
       const boxPapersOnly = filterBoxPapers ? filterBoxPapers.checked : false;
       const deduplicate = filterDeduplicate ? filterDeduplicate.checked : false;
@@ -1227,30 +1282,24 @@
         });
       }
 
-      if (sortBy === 'price_asc') {
+      const dir = activeSortDir === 'asc' ? 1 : -1;
+      if (activeSortField === 'price') {
         filtered.sort((a, b) => {
           const pa = extractNumericPrice(a.price);
           const pb = extractNumericPrice(b.price);
           if (pa === null && pb === null) return 0;
-          if (pa === null) return 1;
+          if (pa === null) return 1;  // Always keep "Inquire" at bottom
           if (pb === null) return -1;
-          return pa - pb;
+          return (pa - pb) * dir;
         });
-      } else if (sortBy === 'price_desc') {
-        filtered.sort((a, b) => {
-          const pa = extractNumericPrice(a.price);
-          const pb = extractNumericPrice(b.price);
-          if (pa === null && pb === null) return 0;
-          if (pa === null) return 1;
-          if (pb === null) return -1;
-          return pb - pa;
-        });
-      } else if (sortBy === 'store') {
-        filtered.sort((a, b) => (a.site_name || '').localeCompare(b.site_name || ''));
-      } else if (sortBy === 'ref') {
-        filtered.sort((a, b) => (a.matched_reference || '').localeCompare(b.matched_reference || ''));
+      } else if (activeSortField === 'title') {
+        filtered.sort((a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true }) * dir);
+      } else if (activeSortField === 'store') {
+        filtered.sort((a, b) => (a.site_name || '').localeCompare(b.site_name || '', undefined, { sensitivity: 'base', numeric: true }) * dir);
+      } else if (activeSortField === 'ref') {
+        filtered.sort((a, b) => (a.matched_reference || '').localeCompare(b.matched_reference || '', undefined, { sensitivity: 'base', numeric: true }) * dir);
       } else {
-        filtered.sort((a, b) => (b.score || 0) - (a.score || 0));
+        filtered.sort((a, b) => ((a.score || 0) - (b.score || 0)) * dir);
       }
 
       const hasExtraFilter = filterRef !== 'all' || filterStore !== 'all' || pricedOnly || boxPapersOnly || minPriceVal !== null || maxPriceVal !== null;
@@ -1601,8 +1650,27 @@
       filterRefSelect.addEventListener('change', () => renderResults());
       filterStoreSelect.addEventListener('change', () => renderResults());
       sortSelect.addEventListener('change', () => {
+        syncSortFromDropdown(sortSelect.value);
+        updateTableSortIndicators();
         saveUiPrefs();
         renderResults();
+      });
+
+      // Clickable Results Table Column Headers
+      document.querySelectorAll('#resultsTableContainer th[data-sort-field]').forEach(th => {
+        th.addEventListener('click', () => {
+          const field = th.getAttribute('data-sort-field');
+          if (activeSortField === field) {
+            activeSortDir = activeSortDir === 'asc' ? 'desc' : 'asc';
+          } else {
+            activeSortField = field;
+            activeSortDir = field === 'score' ? 'desc' : 'asc';
+          }
+          syncDropdownFromSort();
+          updateTableSortIndicators();
+          saveUiPrefs();
+          renderResults();
+        });
       });
 
       if (filterPricedOnly) {

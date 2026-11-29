@@ -22,21 +22,35 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.1.0"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
-    # Startup: sync references from Google Doc & fetch live FX rates without blocking the event loop
-    try:
-        res = await asyncio.to_thread(references_manager.sync_references_from_google_doc)
-        print(f"[STARTUP] Successfully synced {res.get('count', 0)} watch references from Google Doc.")
-    except Exception as e:
-        print(f"[STARTUP] Could not sync references from Google Doc: {e}")
+    # Startup: sync references, sync target websites from Google Drive, and fetch live FX rates in parallel
+    async def _sync_refs():
+        try:
+            res = await asyncio.to_thread(references_manager.sync_references_from_google_doc)
+            print(f"[STARTUP] Successfully synced {res.get('count', 0)} watch references from Google Doc.")
+        except Exception as e:
+            print(f"[STARTUP] Could not sync references from Google Doc: {e}")
 
-    try:
-        await search_engine.refresh_exchange_rates()
-    except Exception as e:
-        print(f"[STARTUP] Could not refresh live FX rates: {e}")
+    async def _sync_sites():
+        try:
+            res = await asyncio.to_thread(sites_manager.sync_from_google_doc)
+            if res.get("success"):
+                print(f"[STARTUP] Successfully synced {res.get('count', 0)} target websites from Google Drive.")
+            else:
+                print(f"[STARTUP] Websites Google Drive sync skipped: {res.get('error')}")
+        except Exception as e:
+            print(f"[STARTUP] Could not sync target websites from Google Drive: {e}")
+
+    async def _sync_fx():
+        try:
+            await search_engine.refresh_exchange_rates()
+        except Exception as e:
+            print(f"[STARTUP] Could not refresh live FX rates: {e}")
+
+    await asyncio.gather(_sync_refs(), _sync_sites(), _sync_fx())
 
     yield
 

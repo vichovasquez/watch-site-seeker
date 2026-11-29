@@ -1,11 +1,38 @@
 [
   {
-    "id": "site-001",
+    "id": "site-111",
+    "name": "The 1916 Company",
+    "url": "https://www.the1916company.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": "https://www.the1916company.com/watches/?q={query}"
+  },
+  {
+    "id": "site-064",
+    "name": "1Stdibs",
+    "url": "https://www.1stdibs.com/jewelry/watches",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-065",
     "name": "A Collected Man",
     "url": "https://www.acollectedman.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "shopify",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-001",
+    "name": "Adm Horloger",
+    "url": "https://adm-horloger.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
     "custom_search_url": ""
   },
   {
@@ -18,6 +45,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-aa9cbb",
+    "name": "Aguttes",
+    "url": "https://www.aguttes.com/en",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-003",
     "name": "AIS Watches",
     "url": "https://aiswatches.com",
@@ -27,12 +63,30 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-004",
+    "id": "site-068",
     "name": "Analog:Shift",
     "url": "https://www.analogshift.com/collections/watches",
     "enabled": true,
     "category": "Dealer",
     "platform": "shopify",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-758c53",
+    "name": "Artcurial",
+    "url": "https://www.artcurial.com/en/specialties/watches",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-070",
+    "name": "Articleofluxury",
+    "url": "https://www.articleofluxury.com/watches",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
     "custom_search_url": ""
   },
   {
@@ -45,7 +99,16 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-006",
+    "id": "site-004",
+    "name": "Auctions",
+    "url": "https://auctions.freemansauction.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-071",
     "name": "Avi & Co.",
     "url": "https://www.aviandco.com",
     "enabled": false,
@@ -54,9 +117,9 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-007",
+    "id": "site-072",
     "name": "Bachmann & Scher",
-    "url": "https://www.bachmann-scher.de/en",
+    "url": "https://www.bachmann-scher.de/en/new-entries.html",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
@@ -90,13 +153,31 @@
     "custom_search_url": "https://www.bobswatches.com/shop?query={query}"
   },
   {
-    "id": "site-011",
+    "id": "site-074",
     "name": "Bonhams Auctioneers",
-    "url": "https://www.bonhams.com/watches",
+    "url": "https://www.bonhams.com",
     "enabled": true,
     "category": "Auction",
     "platform": "auto",
     "custom_search_url": "https://www.bonhams.com/search/?q={query}"
+  },
+  {
+    "id": "site-006",
+    "name": "Brickellwatches",
+    "url": "https://brickellwatches.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-007",
+    "name": "Bruun Rasmussen",
+    "url": "https://bruun-rasmussen.dk/m",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
   },
   {
     "id": "site-012",
@@ -137,7 +218,7 @@
   {
     "id": "site-016",
     "name": "Christie's Watches",
-    "url": "https://www.christies.com/en/departments/watches-and-wristwatches",
+    "url": "https://www.christies.com/en",
     "enabled": true,
     "category": "Auction",
     "platform": "auto",
@@ -149,6 +230,15 @@
     "url": "https://www.chrono24.com",
     "enabled": false,
     "category": "Marketplace",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-011",
+    "name": "Classicwatchny",
+    "url": "https://classicwatchny.com",
+    "enabled": true,
+    "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
   },
@@ -180,6 +270,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-078",
+    "name": "Collectorsquare",
+    "url": "https://www.collectorsquare.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-021",
     "name": "Danny's Vintage Watches",
     "url": "https://dannysvintagewatches.com",
@@ -198,6 +297,24 @@
     "custom_search_url": "https://davidsw.com/?s={query}&post_type=product"
   },
   {
+    "id": "site-079",
+    "name": "Demesy",
+    "url": "https://www.demesy.com/collections/new-arrivals",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-080",
+    "name": "Dorotheum",
+    "url": "https://www.dorotheum.com/en",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-023",
     "name": "Element in Time NYC",
     "url": "https://elementintime.com",
@@ -213,15 +330,6 @@
     "enabled": true,
     "category": "Dealer",
     "platform": "shopify",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-025",
-    "name": "Essential Watches",
-    "url": "https://www.essential-watches.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "auto",
     "custom_search_url": ""
   },
   {
@@ -270,6 +378,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-c9e07c",
+    "name": "Fellows",
+    "url": "https://www.fellows.co.uk/departments/watches",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-031",
     "name": "Fire Kids Tokyo",
     "url": "https://firekids.jp/products/list?category_id=8",
@@ -279,9 +396,18 @@
     "custom_search_url": "https://firekids.jp/products/list?name={query}"
   },
   {
-    "id": "site-032",
+    "id": "site-372791",
+    "name": "Gandgtimepieces",
+    "url": "https://gandgtimepieces.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-103",
     "name": "Ginza Rasin Tokyo",
-    "url": "https://www.rasin.co.jp/contents/global_shop.html?ct=1781224583471",
+    "url": "https://www.rasin.co.jp/contents/global_shop.html",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
@@ -306,7 +432,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-035",
+    "id": "site-084",
     "name": "Gray & Sons",
     "url": "https://www.grayandsons.com",
     "enabled": true,
@@ -315,22 +441,31 @@
     "custom_search_url": "https://www.grayandsons.com/search?q={query}"
   },
   {
-    "id": "site-036",
+    "id": "site-e00e03",
+    "name": "Ha",
+    "url": "https://www.ha.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-b5f69d",
+    "name": "Hairspring",
+    "url": "https://hairspring.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-086",
     "name": "Hamma Time Collection",
     "url": "https://www.hammatimecollection.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "shopify",
     "custom_search_url": ""
-  },
-  {
-    "id": "site-037",
-    "name": "Hodinkee Shop",
-    "url": "https://www.hodinkee.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": "https://shop.hodinkee.com/search?q={query}"
   },
   {
     "id": "site-038",
@@ -360,9 +495,18 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-041",
+    "id": "site-af5cfa",
+    "name": "Ineichen",
+    "url": "https://ineichen.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-087",
     "name": "Jackroad Tokyo",
-    "url": "https://www.jackroad.co.jp/shop",
+    "url": "https://www.jackroad.co.jp/shop/default.aspx",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
@@ -387,6 +531,15 @@
     "custom_search_url": "https://www.kame-kichi.com/search?keyword={query}"
   },
   {
+    "id": "site-073",
+    "name": "The Keystone",
+    "url": "https://thekeystone.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "shopify",
+    "custom_search_url": "https://thekeystone.com/search?q={query}"
+  },
+  {
     "id": "site-044",
     "name": "Lenkersdorfer",
     "url": "https://www.lenkersdorfer.com",
@@ -396,9 +549,36 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-090",
+    "name": "Lepetitsuissewatches",
+    "url": "https://www.lepetitsuissewatches.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-045",
     "name": "Liljenquist & Beckstead",
     "url": "https://www.liljenquistbeckstead.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-032",
+    "name": "Live",
+    "url": "https://live.antiquorum.swiss",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-092",
+    "name": "Liveauctioneers",
+    "url": "https://www.liveauctioneers.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
@@ -423,6 +603,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-074",
+    "name": "The Luxury Watch Company",
+    "url": "https://theluxurywatchcompany.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "shopify",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-048",
     "name": "LVMW Timepieces",
     "url": "https://lvmwtimepieces.com",
@@ -441,7 +630,25 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-050",
+    "id": "site-035",
+    "name": "Massluxurytimepieces",
+    "url": "https://massluxurytimepieces.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-036",
+    "name": "Materialgood",
+    "url": "https://materialgood.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-095",
     "name": "Matthew Bain Inc",
     "url": "https://www.matthewbaininc.com",
     "enabled": true,
@@ -450,18 +657,18 @@
     "custom_search_url": "https://www.matthewbaininc.com/search?q={query}"
   },
   {
-    "id": "site-051",
-    "name": "Menta Watches",
-    "url": "https://mentawatches.com",
+    "id": "site-096",
+    "name": "Mayors",
+    "url": "https://www.mayors.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
   },
   {
-    "id": "site-052",
-    "name": "Moda Watch Club",
-    "url": "https://www.modacommunities.com",
+    "id": "site-051",
+    "name": "Menta Watches",
+    "url": "https://mentawatches.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
@@ -504,6 +711,24 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-098",
+    "name": "Newelauctions",
+    "url": "https://www.newelauctions.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-041",
+    "name": "Nomisma",
+    "url": "https://nomisma.bidinside.com/en/index.htm",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-057",
     "name": "NY Watch Market",
     "url": "https://nywatchmarket.com",
@@ -513,7 +738,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-058",
+    "id": "site-099",
     "name": "OC Watch Guy",
     "url": "https://www.ocwatchguy.com",
     "enabled": true,
@@ -549,6 +774,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-102",
+    "name": "Phillips",
+    "url": "https://www.phillips.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-062",
     "name": "Phillips Perpetual",
     "url": "https://perpetual.phillips.com",
@@ -567,7 +801,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-064",
+    "id": "site-105",
     "name": "Rolex Forums",
     "url": "https://www.rolexforums.com",
     "enabled": false,
@@ -576,7 +810,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-065",
+    "id": "site-106",
     "name": "Solana Watches",
     "url": "https://www.solanawatches.com",
     "enabled": true,
@@ -587,11 +821,29 @@
   {
     "id": "site-066",
     "name": "Sotheby's Watches",
-    "url": "https://www.sothebys.com/en/departments/watches",
+    "url": "https://www.sothebys.com/en",
     "enabled": true,
     "category": "Auction",
     "platform": "auto",
     "custom_search_url": "https://www.sothebys.com/en/search-results.html?query={query}"
+  },
+  {
+    "id": "site-108",
+    "name": "Ssongwatches",
+    "url": "https://www.ssongwatches.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-075",
+    "name": "The Stellaris Collection",
+    "url": "https://www.thestellariscollection.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "shopify",
+    "custom_search_url": ""
   },
   {
     "id": "site-067",
@@ -603,7 +855,7 @@
     "custom_search_url": "https://subdial.com/search?q={query}"
   },
   {
-    "id": "site-068",
+    "id": "site-109",
     "name": "SwissWatchExpo",
     "url": "https://www.swisswatchexpo.com",
     "enabled": true,
@@ -621,7 +873,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-070",
+    "id": "site-110",
     "name": "Takuya Watches",
     "url": "https://www.takuyawatches.com",
     "enabled": true,
@@ -630,88 +882,34 @@
     "custom_search_url": "https://www.takuyawatches.com/?s={query}&post_type=product"
   },
   {
-    "id": "site-071",
-    "name": "Teddy Baldassarre",
-    "url": "https://teddybaldassarre.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "shopify",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-072",
-    "name": "The 1916 Company",
-    "url": "https://www.the1916company.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": "https://www.the1916company.com/watches/?q={query}"
-  },
-  {
-    "id": "site-073",
-    "name": "The Keystone",
-    "url": "https://thekeystone.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "shopify",
-    "custom_search_url": "https://thekeystone.com/search?q={query}"
-  },
-  {
-    "id": "site-074",
-    "name": "The Luxury Watch Company",
-    "url": "https://theluxurywatchcompany.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "shopify",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-075",
-    "name": "The Stellaris Collection",
-    "url": "https://www.thestellariscollection.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "shopify",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-076",
-    "name": "The Watch Club London",
-    "url": "https://www.watchclub.com",
+    "id": "site-112",
+    "name": "Thecrowntimepiece",
+    "url": "https://www.thecrowntimepiece.com",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
   },
   {
-    "id": "site-077",
-    "name": "The Watch Info",
-    "url": "https://thewatchinfo.com",
-    "enabled": false,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-078",
-    "name": "The Watch Pages",
-    "url": "https://www.thewatchpages.com",
-    "enabled": false,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-079",
-    "name": "TimeZone",
-    "url": "https://www.timezone.com",
+    "id": "site-050",
+    "name": "Thewatchbuyersgroup",
+    "url": "https://thewatchbuyersgroup.com/buy-a-watch-shop",
     "enabled": true,
-    "category": "Forum",
+    "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
   },
   {
-    "id": "site-080",
+    "id": "site-052",
+    "name": "Timeandtidewatches",
+    "url": "https://timeandtidewatches.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-115",
     "name": "Tiny Jewel Box",
     "url": "https://www.tinyjewelbox.com",
     "enabled": false,
@@ -738,6 +936,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-117",
+    "name": "Vanrijkestatejewellers",
+    "url": "https://www.vanrijkestatejewellers.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-083",
     "name": "Vookum",
     "url": "https://vookum.com/collections/all",
@@ -747,7 +954,34 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-084",
+    "id": "site-076",
+    "name": "The Watch Club London",
+    "url": "https://www.watchclub.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-077",
+    "name": "The Watch Info",
+    "url": "https://thewatchinfo.com",
+    "enabled": false,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-114",
+    "name": "The Watch Pages",
+    "url": "https://www.thewatchpages.com",
+    "enabled": false,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-131",
     "name": "Watch You Want ATL",
     "url": "https://www.wywatl.com",
     "enabled": true,
@@ -758,7 +992,7 @@
   {
     "id": "site-085",
     "name": "WatchCharts",
-    "url": "https://watchcharts.com",
+    "url": "https://watchcharts.com/watches",
     "enabled": false,
     "category": "Marketplace",
     "platform": "auto",
@@ -774,7 +1008,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-087",
+    "id": "site-119",
     "name": "Watches of Charlotte",
     "url": "https://www.watchesofcharlotte.com",
     "enabled": true,
@@ -792,6 +1026,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-058",
+    "name": "Watchesofknightsbridge",
+    "url": "https://watchesofknightsbridge.com/auctions",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-089",
     "name": "Watchfinder & Co.",
     "url": "https://www.watchfinder.com",
@@ -801,7 +1044,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-090",
+    "id": "site-122",
     "name": "WatchGuys",
     "url": "https://www.watchguys.com",
     "enabled": true,
@@ -819,7 +1062,7 @@
     "custom_search_url": "https://watchnian.com/shop/goods/search.aspx?keyword={query}"
   },
   {
-    "id": "site-092",
+    "id": "site-123",
     "name": "WatchPatrol",
     "url": "https://www.watchpatrol.net",
     "enabled": false,
@@ -837,6 +1080,15 @@
     "custom_search_url": ""
   },
   {
+    "id": "site-124",
+    "name": "Watchprosite",
+    "url": "https://www.watchprosite.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
     "id": "site-094",
     "name": "WatchRecon",
     "url": "https://www.watchrecon.com",
@@ -846,7 +1098,16 @@
     "custom_search_url": "https://www.watchrecon.com/?query={query}"
   },
   {
-    "id": "site-095",
+    "id": "site-126",
+    "name": "Watchthethronetimepieces",
+    "url": "https://www.watchthethronetimepieces.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-127",
     "name": "WatchUSeek",
     "url": "https://www.watchuseek.com/forums",
     "enabled": true,
@@ -855,7 +1116,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-096",
+    "id": "site-128",
     "name": "Wind Vintage",
     "url": "https://www.windvintage.com",
     "enabled": true,
@@ -873,7 +1134,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-098",
+    "id": "site-129",
     "name": "World of Time Meertz",
     "url": "https://www.worldoftime.de",
     "enabled": true,
@@ -885,6 +1146,15 @@
     "id": "site-099",
     "name": "Worthy Time",
     "url": "https://worthytime.com",
+    "enabled": true,
+    "category": "Dealer",
+    "platform": "auto",
+    "custom_search_url": ""
+  },
+  {
+    "id": "site-130",
+    "name": "Wright20",
+    "url": "https://www.wright20.com/account",
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",

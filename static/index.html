@@ -589,11 +589,21 @@
             <thead class="bg-slate-900/95 text-slate-400 border-b border-slate-800 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
                 <th class="p-3.5 w-16 text-center">Photo</th>
-                <th class="p-3.5">Listing Title</th>
-                <th class="p-3.5">Reference</th>
-                <th class="p-3.5">Dealer</th>
-                <th class="p-3.5">Price</th>
-                <th class="p-3.5 text-center">Match</th>
+                <th data-sort-field="title" class="p-3.5 cursor-pointer select-none hover:text-amber-300 transition" title="Sort by Listing Title">
+                  <span class="inline-flex items-center gap-1">Listing Title <i class="fa-solid fa-sort text-slate-600 sort-icon"></i></span>
+                </th>
+                <th data-sort-field="ref" class="p-3.5 cursor-pointer select-none hover:text-amber-300 transition" title="Sort by Reference">
+                  <span class="inline-flex items-center gap-1">Reference <i class="fa-solid fa-sort text-slate-600 sort-icon"></i></span>
+                </th>
+                <th data-sort-field="store" class="p-3.5 cursor-pointer select-none hover:text-amber-300 transition" title="Sort by Dealer">
+                  <span class="inline-flex items-center gap-1">Dealer <i class="fa-solid fa-sort text-slate-600 sort-icon"></i></span>
+                </th>
+                <th data-sort-field="price" class="p-3.5 cursor-pointer select-none hover:text-amber-300 transition" title="Sort by Price">
+                  <span class="inline-flex items-center gap-1">Price <i class="fa-solid fa-sort text-slate-600 sort-icon"></i></span>
+                </th>
+                <th data-sort-field="score" class="p-3.5 text-center cursor-pointer select-none hover:text-amber-300 transition" title="Sort by Match Score">
+                  <span class="inline-flex items-center justify-center gap-1">Match <i class="fa-solid fa-sort-down text-amber-400 sort-icon"></i></span>
+                </th>
                 <th class="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
