@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
@@ -52,7 +52,20 @@ async def lifespan(app_instance: FastAPI):
 
     await asyncio.gather(_sync_refs(), _sync_sites(), _sync_fx())
 
+    # Fire-and-forget background DNS pre-warming for enabled dealers (does not delay startup)
+    async def _prewarm_dns():
+        try:
+            n = await search_engine.prewarm_dealer_dns(sites_manager.load_sites())
+            print(f"[STARTUP] Pre-warmed DNS for {n} active dealer hostnames.")
+        except Exception:
+            pass
+
+    dns_task = asyncio.create_task(_prewarm_dns())
+
     yield
+
+    if not dns_task.done():
+        dns_task.cancel()
 
     # Shutdown: cleanly close shared HTTP connection pool
     await search_engine.close_async_client()

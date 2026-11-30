@@ -28,14 +28,62 @@ except ImportError:
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("watch_finder.engine")
 
-# Parser Engine Detection (lxml is 3x-5x faster than html.parser)
+# Parser Engine Detection (direct lxml.html C-level XPath is 4x-8x faster than BeautifulSoup)
 try:
-    import lxml
+    from lxml import html as lxml_html, etree as lxml_etree
+    _LXML_DIRECT = True
     PARSER_ENGINE = "lxml"
 except ImportError:
+    lxml_html = None
+    lxml_etree = None
+    _LXML_DIRECT = False
     PARSER_ENGINE = "html.parser"
 
-logger.info(f"Initialized search engine with HTML Parser: '{PARSER_ENGINE}'")
+logger.info(f"Initialized search engine with HTML Parser: '{'lxml.html (direct)' if _LXML_DIRECT else PARSER_ENGINE}'")
+
+if _LXML_DIRECT:
+    def _cls_xp(tag: str, cls: str) -> Any:
+        return lxml_etree.XPath(f"//{tag}[contains(concat(' ', normalize-space(@class), ' '), ' {cls} ')]")
+
+    _XP_ALL_ANCHORS = lxml_etree.XPath("//a[@href]")
+    _XP_SPECIFIC_CARDS = [
+        _cls_xp("li", "product"),
+        _cls_xp("*", "product-card"),
+        _cls_xp("*", "product-item"),
+        _cls_xp("*", "grid-product"),
+        _cls_xp("*", "item-box"),
+        _cls_xp("*", "goods_item"),
+        _cls_xp("*", "c-productCard"),
+        lxml_etree.XPath("//*[@data-product-id]"),
+        _cls_xp("article", "product"),
+    ]
+    _XP_GENERIC_CARDS = [
+        _cls_xp("*", "c-card"),
+        _cls_xp("*", "p-item"),
+        _cls_xp("*", "item"),
+        _cls_xp("*", "card"),
+        lxml_etree.XPath("//article"),
+        _cls_xp("*", "product"),
+    ]
+    _XP_FALLBACK_CONTAINERS = lxml_etree.XPath("//*[self::div or self::li or self::article][@class]")
+    _XP_FIRST_ANCHOR = lxml_etree.XPath("(.//a[@href])[1]")
+    _XP_HEADINGS = lxml_etree.XPath(".//*[self::h2 or self::h3 or self::h4 or self::h5 or self::a]")
+    _XP_FIRST_IMG = lxml_etree.XPath("(.//img)[1]")
+    _XP_FIRST_H1 = lxml_etree.XPath("(//h1)[1]")
+    _XP_META_PRICE = lxml_etree.XPath("(//meta[@property='product:price:amount']/@content)[1]")
+    _XP_META_CURR = lxml_etree.XPath("(//meta[@property='product:price:currency']/@content)[1]")
+    _XP_OG_IMAGE = lxml_etree.XPath("(//meta[@property='og:image']/@content)[1]")
+    _XP_SINGLE_PRICE = lxml_etree.XPath(
+        "//*[contains(concat(' ', normalize-space(@class), ' '), ' summary ')]//*[contains(concat(' ', normalize-space(@class), ' '), ' price ')]"
+        " | //*[contains(concat(' ', normalize-space(@class), ' '), ' product ')]//*[contains(concat(' ', normalize-space(@class), ' '), ' price ')]"
+        " | //*[@itemprop='price']"
+        " | //*[contains(concat(' ', normalize-space(@class), ' '), ' woocommerce-Price-amount ')]"
+        " | //*[contains(concat(' ', normalize-space(@class), ' '), ' price ')]"
+    )
+    _RE_FALLBACK_CARD_CLASS = re.compile(r'product|item|goods|listing|card', re.I)
+
+    def _lxml_text(el: Any, sep: str = " ") -> str:
+        return sep.join(t.strip() for t in el.itertext() if t and t.strip())
 
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
@@ -104,6 +152,37 @@ async def close_async_client():
     if _ASYNC_CLIENT and not _ASYNC_CLIENT.is_closed:
         await _ASYNC_CLIENT.aclose()
         _ASYNC_CLIENT = None
+
+
+async def prewarm_dealer_dns(sites: List[Dict], max_concurrency: int = 30) -> int:
+    """Resolve enabled dealer hostnames in the background so cold searches skip DNS lookup latency."""
+    import socket
+    hosts = []
+    seen = set()
+    for s in sites:
+        if not s.get("enabled", True):
+            continue
+        host = urllib.parse.urlparse(s.get("url", "")).hostname
+        if host and host not in seen:
+            seen.add(host)
+            hosts.append(host)
+    if not hosts:
+        return 0
+    loop = asyncio.get_running_loop()
+    sem = asyncio.Semaphore(max_concurrency)
+    resolved = 0
+
+    async def _resolve(h: str) -> None:
+        nonlocal resolved
+        async with sem:
+            try:
+                await asyncio.wait_for(loop.getaddrinfo(h, 443, type=socket.SOCK_STREAM), timeout=2.5)
+                resolved += 1
+            except Exception:
+                pass
+
+    await asyncio.gather(*(_resolve(h) for h in hosts))
+    return resolved
 
 # --- KNOWN BRANDS & SYNONYMS ---
 KNOWN_BRANDS: Dict[str, List[str]] = {
@@ -742,12 +821,16 @@ def calculate_match_score(query: str, title: str, description: str = "", url: st
 
 def _detect_bot_block(status_code: int, headers: Any, body_preview: str) -> Optional[str]:
     cf_mitigated = (headers.get("cf-mitigated") or "").lower()
+    amzn_waf = (headers.get("x-amzn-waf-action") or "").lower()
+    set_cookie = (headers.get("set-cookie") or "").lower()
     body_low = (body_preview or "")[:1200].lower()
     if cf_mitigated == "challenge" or any(
         sig in body_low
         for sig in ("verifying your connection", "just a moment...", "cf-browser-verification", "attention required! | cloudflare")
     ):
         return "Cloudflare bot challenge"
+    if amzn_waf == "challenge" or (status_code == 202 and (not body_low.strip() or "pow_challenge" in body_low or "pow_trace=" in set_cookie or "xf_is_suspected_bot" in set_cookie)):
+        return "Bot verification challenge (HTTP 202)"
     if status_code == 403:
         return "Access blocked (HTTP 403)"
     if status_code == 429:
@@ -1139,15 +1222,199 @@ def _extract_1stdibs_products(html: str, final_url: str, query: str) -> List[Dic
     return products
 
 
+def _parse_html_products_lxml(base_url: str, final_url: str, html: str, query: str) -> List[Dict]:
+    """Direct C-level lxml.html parser (4x-8x faster and far lower memory than BeautifulSoup)."""
+    try:
+        doc = lxml_html.fromstring(html)
+    except Exception:
+        return []
+
+    products: List[Dict] = []
+    seen_urls = set()
+
+    # 1. Specialized Parser for WatchRecon
+    if "watchrecon.com" in base_url:
+        for a in _XP_ALL_ANCHORS(doc):
+            href = a.get("href") or ""
+            title_text = _lxml_text(a, " ")
+            if len(title_text) <= 10:
+                continue
+            p_url = urllib.parse.urljoin(base_url, href)
+            if p_url in seen_urls:
+                continue
+            trans_title = translate_to_english(title_text)
+            score = calculate_match_score(query, trans_title, "", p_url)
+            if score >= 0.70:
+                price_match = RE_PRICE_WATCHRECON.search(title_text)
+                price = convert_currency_to_usd(price_match.group(0)) if price_match else "Inquire"
+                seen_urls.add(p_url)
+                products.append({
+                    "title": trans_title[:120],
+                    "url": p_url,
+                    "price": price,
+                    "image": "",
+                    "score": round(score, 2),
+                })
+                if len(products) >= 15:
+                    break
+        return products
+
+    # 2. General / Japanese / Custom Dealer Extraction
+    items = []
+    for xp in _XP_SPECIFIC_CARDS:
+        found = xp(doc)
+        if len(found) >= 1:
+            items = found
+            break
+
+    if not items:
+        for xp in _XP_GENERIC_CARDS:
+            found = xp(doc)
+            if len(found) >= 2:
+                items = found
+                break
+
+    if not items:
+        items = [
+            el for el in _XP_FALLBACK_CONTAINERS(doc)
+            if _RE_FALLBACK_CARD_CLASS.search(el.get("class") or "")
+        ]
+
+    for item in items[:40]:
+        a_list = _XP_FIRST_ANCHOR(item)
+        if not a_list:
+            continue
+        a_tag = a_list[0]
+        href = a_tag.get("href") or ""
+        if not href or href.startswith("javascript:") or href == "#":
+            continue
+        p_url = urllib.parse.urljoin(base_url, href)
+        if p_url in seen_urls:
+            continue
+
+        title = ""
+        for heading in _XP_HEADINGS(item):
+            h_text = _lxml_text(heading, "")
+            if len(h_text) > 8:
+                title = h_text
+                break
+        if not title:
+            title = a_tag.get("title") or _lxml_text(a_tag, "")
+
+        if not title or len(title) < 5 or "add to cart" in title.lower():
+            continue
+
+        title = RE_WHITESPACE.sub(" ", title).strip()
+        trans_title = translate_to_english(title)
+        text = _lxml_text(item, " ")
+
+        score = calculate_match_score(query, trans_title, text, p_url)
+        if score < 0.70:
+            continue
+
+        price = "Inquire"
+        price_match = RE_PRICE_PATTERNS.search(text + " " + title)
+        if price_match:
+            price = convert_currency_to_usd(price_match.group(0).strip())
+
+        img_url = ""
+        imgs = _XP_FIRST_IMG(item)
+        if imgs:
+            img = imgs[0]
+            src = img.get("src") or img.get("data-src") or img.get("data-lazy") or (img.get("srcset") or "").split(",")[0].split(" ")[0]
+            if src and not src.startswith("data:"):
+                img_url = urllib.parse.urljoin(base_url, src)
+
+        seen_urls.add(p_url)
+        products.append({
+            "title": trans_title[:140],
+            "url": p_url,
+            "price": price,
+            "image": img_url,
+            "score": round(score, 2),
+        })
+        if len(products) >= 15:
+            return products
+
+    # 3. Single Product Page Extraction (e.g. WooCommerce ?s=...&post_type=product redirecting to single watch)
+    if not products:
+        h1s = _XP_FIRST_H1(doc)
+        if h1s:
+            h1_title = RE_WHITESPACE.sub(" ", _lxml_text(h1s[0], " ")).strip()
+            h1_low = h1_title.lower()
+            is_no_result_heading = any(marker in h1_low for marker in _NO_RESULT_HEADING_MARKERS)
+            if h1_title and len(h1_title) >= 5 and not is_no_result_heading:
+                trans_h1 = translate_to_english(h1_title)
+                h1_score = calculate_match_score(query, trans_h1, "", final_url)
+                if h1_score >= 0.70:
+                    price = "Inquire"
+                    mp = _XP_META_PRICE(doc)
+                    mc = _XP_META_CURR(doc)
+                    if mp and mp[0]:
+                        price = format_shopify_price(
+                            mp[0],
+                            mc[0] if mc and mc[0] else infer_site_currency(base_url),
+                        )
+                    else:
+                        price_els = _XP_SINGLE_PRICE(doc)
+                        if price_els:
+                            pm = RE_PRICE_PATTERNS.search(_lxml_text(price_els[0], " "))
+                            if pm:
+                                price = convert_currency_to_usd(pm.group(0).strip())
+                    img_url = ""
+                    og = _XP_OG_IMAGE(doc)
+                    if og and og[0]:
+                        img_url = urllib.parse.urljoin(base_url, og[0])
+                    products.append({
+                        "title": trans_h1[:140],
+                        "url": final_url,
+                        "price": price,
+                        "image": img_url,
+                        "score": round(h1_score, 2),
+                    })
+
+    # 4. Fallback to direct anchor links
+    if not products:
+        for a in _XP_ALL_ANCHORS(doc):
+            txt = _lxml_text(a, " ")
+            if len(txt) <= 10:
+                continue
+            p_url = urllib.parse.urljoin(base_url, a.get("href") or "")
+            if p_url in seen_urls:
+                continue
+            p_low = p_url.lower()
+            if any(ext in p_low for ext in (".html", "/item", "/goods", "/product", "/shop", "/watch", "/watches")):
+                trans_txt = translate_to_english(txt)
+                score = calculate_match_score(query, trans_txt, "", p_url)
+                if score >= 0.70:
+                    price_match = RE_PRICE_PATTERNS.search(txt)
+                    price = convert_currency_to_usd(price_match.group(0).strip()) if price_match else "Inquire"
+                    seen_urls.add(p_url)
+                    products.append({
+                        "title": trans_txt[:140],
+                        "url": p_url,
+                        "price": price,
+                        "image": "",
+                        "score": round(score, 2),
+                    })
+                    if len(products) >= 15:
+                        break
+
+    return products[:15]
+
+
 def _parse_html_products_sync(base_url: str, final_url: str, html: str, query: str) -> List[Dict]:
     if not _html_might_match(html, query):
         return []
 
-    # 0. Fast Specialized Extractor for 1stDibs (skips 1.5MB BeautifulSoup parse & captures exact USD prices)
+    # 0. Fast Specialized Extractor for 1stDibs (skips 1.5MB DOM parse & captures exact USD prices)
     if "1stdibs.com" in base_url:
         dibs_prods = _extract_1stdibs_products(html, final_url, query)
         if dibs_prods or '"ecommerceTrackingParams"' in html or "we didn't find any results" in html.lower():
             return dibs_prods
+
+    if _LXML_DIRECT:
+        return _parse_html_products_lxml(base_url, final_url, html, query)
 
     soup = BeautifulSoup(html, PARSER_ENGINE)
     products = []
@@ -1329,11 +1596,17 @@ async def scrape_html_search_async(
 
     html = resp["text"]
     final_url = resp.get("url") or search_url
+    final_low = final_url.rstrip("/").lower()
+    is_soft_404 = final_low.endswith("/404") or "/404?" in final_low
     if meta is not None:
-        meta["html_200_ok"] = True
+        meta["final_url"] = final_url
+        if not is_soft_404:
+            meta["html_200_ok"] = True
         if "woocommerce" in html[:25000].lower() or "type-product" in html[:25000].lower():
             meta["is_woocommerce_html"] = True
 
+    if is_soft_404:
+        return []
     return await asyncio.to_thread(_parse_html_products_sync, base_url, final_url, html, query)
 
 
@@ -1498,33 +1771,76 @@ async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dic
         and effective_platform not in ("shopify", "woocommerce")
     ):
         encoded_q = urllib.parse.quote(dealer_q)
-        default_templates = [
-            "{origin}/search?q={q}",
-            "{origin}/?s={q}&post_type=product",
-            "{origin}/?s={q}",
-        ]
+        tpl_q = "{origin}/search?q={q}"
+        tpl_wc = "{origin}/?s={q}&post_type=product"
+        tpl_s = "{origin}/?s={q}"
         learned_tpl = _LEARNED_HTML_PATH.get(origin)
-        if learned_tpl and learned_tpl in default_templates:
-            # Try the previously winning HTML path first (skipping known dead 404 paths before it)
-            idx = default_templates.index(learned_tpl)
-            fallback_templates = default_templates[idx:]
-        else:
-            fallback_templates = default_templates
 
-        for tpl in fallback_templates:
-            path = tpl.format(origin=origin, q=encoded_q)
+        if learned_tpl:
+            # Fast single-request path when this domain's working search URL is already known
+            path = learned_tpl.format(origin=origin, q=encoded_q)
             site_meta["html_200_ok"] = False
             prods = await scrape_html_search_async(origin, path, query, timeout=timeout, meta=site_meta)
-            if site_meta.get("html_200_ok") and not learned_tpl:
-                _learn_html_path(origin, tpl)
-                learned_tpl = tpl
             if prods:
                 return _finalize_matches(prods)
-            if site_meta.get("blocked") or site_meta.get("error_type") == "timeout":
-                break
-            # If WooCommerce product search answered 200 OK cleanly, skip generic WP blog ?s= fallback
-            if "post_type=product" in tpl and site_meta.get("is_woocommerce_html"):
-                break
+            # If a learned WP product path returned 0 and wasn't confirmed WooCommerce HTML, check generic ?s= once
+            if learned_tpl == tpl_wc and not site_meta.get("blocked") and site_meta.get("error_type") != "timeout" and not site_meta.get("is_woocommerce_html"):
+                prods_s = await scrape_html_search_async(origin, tpl_s.format(origin=origin, q=encoded_q), query, timeout=timeout, meta=site_meta)
+                if prods_s:
+                    return _finalize_matches(prods_s)
+        else:
+            # Probe /search?q= and /?s=&post_type=product concurrently to cut cold HTML fallback latency in half
+            meta_q: Dict[str, Any] = {}
+            meta_wc: Dict[str, Any] = {}
+            prods_q, prods_wc = await asyncio.gather(
+                scrape_html_search_async(origin, tpl_q.format(origin=origin, q=encoded_q), query, timeout=timeout, meta=meta_q),
+                scrape_html_search_async(origin, tpl_wc.format(origin=origin, q=encoded_q), query, timeout=timeout, meta=meta_wc),
+            )
+            if prods_q:
+                _learn_html_path(origin, tpl_q)
+                return _finalize_matches(prods_q)
+            if prods_wc:
+                _learn_html_path(origin, tpl_wc)
+                return _finalize_matches(prods_wc)
+
+            # Merge outcome cleanly without letting a 404/timeout on one path mask a 200 OK on the other
+            q_ok = bool(meta_q.get("html_200_ok"))
+            wc_ok = bool(meta_wc.get("html_200_ok"))
+            if q_ok:
+                _learn_html_path(origin, tpl_q)
+                site_meta["http_status"] = 200
+            elif wc_ok:
+                _learn_html_path(origin, tpl_wc)
+                site_meta["http_status"] = 200
+                if meta_wc.get("is_woocommerce_html"):
+                    site_meta["is_woocommerce_html"] = True
+            elif meta_q.get("blocked") or meta_wc.get("blocked"):
+                site_meta["blocked"] = True
+                site_meta["block_reason"] = meta_q.get("block_reason") or meta_wc.get("block_reason")
+            elif meta_q.get("error_type") == "timeout" and meta_wc.get("error_type") == "timeout":
+                site_meta["error_type"] = "timeout"
+                site_meta["error"] = "Request timed out"
+
+            # Only try generic /?s= if neither /search?q= nor WooCommerce product search answered cleanly
+            if (
+                not q_ok
+                and not site_meta.get("is_woocommerce_html")
+                and not site_meta.get("blocked")
+                and site_meta.get("error_type") != "timeout"
+            ):
+                meta_s: Dict[str, Any] = {}
+                prods_s = await scrape_html_search_async(origin, tpl_s.format(origin=origin, q=encoded_q), query, timeout=timeout, meta=meta_s)
+                if meta_s.get("html_200_ok") and not wc_ok:
+                    _learn_html_path(origin, tpl_s)
+                    site_meta["http_status"] = 200
+                if prods_s:
+                    return _finalize_matches(prods_s)
+                if not wc_ok and meta_s.get("blocked"):
+                    site_meta["blocked"] = True
+                    site_meta["block_reason"] = meta_s.get("block_reason")
+                elif not wc_ok and meta_s.get("error_type") == "timeout":
+                    site_meta["error_type"] = "timeout"
+                    site_meta["error"] = "Request timed out"
 
     if site_meta.get("blocked"):
         result_payload["status"] = "blocked"
