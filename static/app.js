@@ -277,7 +277,7 @@
       if (btnRF) btnRF.href = `https://www.google.com/search?q=site:rolexforums.com+${encodeURIComponent('"' + (activeQ || 'Rolex') + '"')}`;
 
       const btnWC = document.getElementById('lpBtnWatchCharts');
-      if (btnWC) btnWC.href = `https://watchcharts.com/search?q=${qEncoded}`;
+      if (btnWC) btnWC.href = `https://watchcharts.com/watches?keyword=${qEncoded}`;
 
       const btnWP = document.getElementById('lpBtnWatchPatrol');
       if (btnWP) btnWP.href = `https://www.watchpatrol.net/?query=${qEncoded}`;

@@ -996,7 +996,7 @@
     "enabled": false,
     "category": "Marketplace",
     "platform": "auto",
-    "custom_search_url": ""
+    "custom_search_url": "https://watchcharts.com/watches?keyword={query}"
   },
   {
     "id": "site-086",
