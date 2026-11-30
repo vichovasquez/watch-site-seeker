@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.4.0"
+APP_VERSION = "3.4.1"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
@@ -100,21 +100,25 @@ class SSEAwareGZipMiddleware(GZipMiddleware):
 app.add_middleware(SSEAwareGZipMiddleware, minimum_size=1000)
 app.add_middleware(AuthMiddleware)
 
-# Custom static files handler ensuring strict no-cache headers on all assets
-class NoCacheStaticFiles(StaticFiles):
+# Immutable browser caching for revision-versioned static assets (?v=<revision>), strict no-cache otherwise
+class VersionedStaticFiles(StaticFiles):
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
-        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
+        qs = (scope.get("query_string") or b"").decode("latin-1")
+        if "v=" in qs and "v=dev-local" not in qs:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
         return response
 
 # Mount static files
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dir):
-    app.mount("/static", NoCacheStaticFiles(directory=static_dir), name="static")
+    app.mount("/static", VersionedStaticFiles(directory=static_dir), name="static")
 
-searcher = MultiSiteSearcher(timeout=6.5, max_site_budget=14.0, max_concurrency=45)
+searcher = MultiSiteSearcher(timeout=6.5, max_site_budget=14.0, max_concurrency=65)
 
 # ================= AUTHENTICATION ROUTES =================
 

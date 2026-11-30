@@ -18,3 +18,12 @@
     .custom-scrollbar::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); border-radius: 9999px; }
     .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.4); border-radius: 9999px; }
     .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(251, 191, 36, 0.65); }
+    /* Skip layout/paint for off-screen result cards & rows on large searches */
+    #resultsGrid > div {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 380px;
+    }
+    #resultsTableBody > tr {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 56px;
+    }

@@ -27,6 +27,9 @@ except ImportError:
 # Structured Logging Setup
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("watch_finder.engine")
+# Silence verbose per-request httpx/httpcore INFO logs to reduce stdout/Cloud Logging I/O
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 # Parser Engine Detection (direct lxml.html C-level XPath is 4x-8x faster than BeautifulSoup)
 try:
@@ -1860,7 +1863,7 @@ async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dic
 
 
 class MultiSiteSearcher:
-    def __init__(self, timeout: float = 6.5, max_site_budget: float = 14.0, max_concurrency: int = 45):
+    def __init__(self, timeout: float = 6.5, max_site_budget: float = 14.0, max_concurrency: int = 65):
         self.timeout = timeout
         self.max_site_budget = max_site_budget
         self.max_concurrency = max_concurrency

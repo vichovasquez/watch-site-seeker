@@ -104,7 +104,7 @@
     "url": "https://auctions.freemansauction.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -122,7 +122,7 @@
     "url": "https://www.bachmann-scher.de/en/new-entries.html",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -176,7 +176,7 @@
     "url": "https://bruun-rasmussen.dk/m",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -311,7 +311,7 @@
     "url": "https://www.dorotheum.com/en",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -383,7 +383,7 @@
     "url": "https://www.fellows.co.uk/departments/watches",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -446,7 +446,7 @@
     "url": "https://www.ha.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -545,7 +545,7 @@
     "url": "https://www.lenkersdorfer.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -563,7 +563,7 @@
     "url": "https://www.liljenquistbeckstead.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -725,7 +725,7 @@
     "url": "https://nomisma.bidinside.com/en/index.htm",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -779,7 +779,7 @@
     "url": "https://www.phillips.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -797,7 +797,7 @@
     "url": "https://www.reddit.com/r/Watchexchange",
     "enabled": true,
     "category": "Forum",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -905,7 +905,7 @@
     "url": "https://timeandtidewatches.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -914,7 +914,7 @@
     "url": "https://www.tinyjewelbox.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -1013,7 +1013,7 @@
     "url": "https://watchesofknightsbridge.com/auctions",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -1058,7 +1058,7 @@
     "url": "https://www.watchprosite.com",
     "enabled": true,
     "category": "Dealer",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
@@ -1085,7 +1085,7 @@
     "url": "https://www.watchuseek.com/forums",
     "enabled": true,
     "category": "Forum",
-    "platform": "auto",
+    "platform": "html",
     "custom_search_url": ""
   },
   {
