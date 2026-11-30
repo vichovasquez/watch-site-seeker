@@ -7,10 +7,22 @@ import time
 import asyncio
 import functools
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import httpx
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
+
+try:
+    import orjson
+    def json_loads(data: Any) -> Any:
+        return orjson.loads(data)
+    def json_dumps(obj: Any) -> str:
+        return orjson.dumps(obj).decode("utf-8")
+except ImportError:
+    def json_loads(data: Any) -> Any:
+        return json.loads(data)
+    def json_dumps(obj: Any) -> str:
+        return json.dumps(obj)
 
 # Structured Logging Setup
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -145,12 +157,74 @@ _CACHE_EXPIRY: Dict[str, float] = {}
 _SEARCH_CACHE_MAX_SIZE = 500
 _LEARNED_PLATFORM: Dict[str, str] = {}  # origin -> "shopify" | "woocommerce" | "html_only"
 _LEARNED_PLATFORM_MAX_SIZE = 500
+_LEARNED_HTML_PATH: Dict[str, str] = {}  # origin -> winning fallback path template
+_LEARNED_HTML_PATH_MAX_SIZE = 500
+_RAW_HTTP_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}  # url -> (expiry_ts, response_dict)
+_RAW_HTTP_CACHE_MAX_SIZE = 400
+_RAW_HTTP_CACHE_TTL = 60.0
+_RAW_HTTP_MAX_BODY_BYTES = 2_500_000
+_INFLIGHT_FETCHES: Dict[str, asyncio.Future] = {}
 DEALER_LATENCY_STATS: Dict[str, float] = {}
 
 def _learn_platform(origin: str, platform: str) -> None:
     if len(_LEARNED_PLATFORM) >= _LEARNED_PLATFORM_MAX_SIZE and origin not in _LEARNED_PLATFORM:
         _LEARNED_PLATFORM.pop(next(iter(_LEARNED_PLATFORM)))
     _LEARNED_PLATFORM[origin] = platform
+
+def _learn_html_path(origin: str, path_tpl: str) -> None:
+    if len(_LEARNED_HTML_PATH) >= _LEARNED_HTML_PATH_MAX_SIZE and origin not in _LEARNED_HTML_PATH:
+        _LEARNED_HTML_PATH.pop(next(iter(_LEARNED_HTML_PATH)))
+    _LEARNED_HTML_PATH[origin] = path_tpl
+
+def _raw_http_cache_get(url: str) -> Optional[Dict[str, Any]]:
+    entry = _RAW_HTTP_CACHE.get(url)
+    if entry is None:
+        return None
+    exp, payload = entry
+    if exp > time.time():
+        return dict(payload)
+    _RAW_HTTP_CACHE.pop(url, None)
+    return None
+
+def _raw_http_cache_set(url: str, payload: Dict[str, Any], ttl: float = _RAW_HTTP_CACHE_TTL) -> None:
+    # Only cache clean 200/404/410 responses with reasonable body sizes — never blocks, timeouts, or 5xx
+    status = payload.get("status", 0)
+    if payload.get("blocked") or status not in (200, 404, 410):
+        return
+    if len(payload.get("text") or "") > _RAW_HTTP_MAX_BODY_BYTES:
+        return
+    now = time.time()
+    if len(_RAW_HTTP_CACHE) >= _RAW_HTTP_CACHE_MAX_SIZE:
+        expired = [k for k, (e, _) in _RAW_HTTP_CACHE.items() if e <= now]
+        for k in expired:
+            _RAW_HTTP_CACHE.pop(k, None)
+    while len(_RAW_HTTP_CACHE) >= _RAW_HTTP_CACHE_MAX_SIZE:
+        _RAW_HTTP_CACHE.pop(next(iter(_RAW_HTTP_CACHE)))
+    _RAW_HTTP_CACHE[url] = (now + ttl, dict(payload))
+
+def order_sites_for_speed(sites: List[Dict]) -> List[Dict]:
+    """Order sites so fast API dealers and historically fast hosts enter the semaphore first."""
+    def _sort_key(s: Dict) -> Tuple[int, float]:
+        sid = s.get("id")
+        plat = s.get("platform", "auto")
+        origin = get_site_origin(s.get("url", ""))
+        eff = plat if plat != "auto" else _LEARNED_PLATFORM.get(origin, "auto")
+        if eff == "shopify":
+            tier = 0
+        elif eff == "woocommerce":
+            tier = 1
+        elif s.get("custom_search_url"):
+            tier = 2
+        elif eff in ("html", "html_only"):
+            tier = 3
+        else:
+            tier = 4
+        # If we have measured latency, prioritize faster dealers within & across tiers
+        lat = DEALER_LATENCY_STATS.get(sid)
+        if lat is not None:
+            return (0 if lat < 1.5 else (1 if lat < 3.5 else 3), lat)
+        return (tier, 5.0)
+    return sorted(sites, key=_sort_key)
 
 def _cache_get(key: str) -> Optional[Dict[str, Any]]:
     now = time.time()
@@ -444,6 +518,7 @@ def convert_currency_to_usd(price_str: str) -> str:
 
     return clean_p
 
+@functools.lru_cache(maxsize=4096)
 def translate_to_english(text: str) -> str:
     if not text:
         return ""
@@ -454,14 +529,15 @@ def translate_to_english(text: str) -> str:
 
 SEARCH_STOP_WORDS = {"the", "and", "for", "with", "watch", "watches", "timepiece", "luxury", "mens", "womens"}
 
+@functools.lru_cache(maxsize=1024)
 def get_site_origin(url: str) -> str:
     parsed = urllib.parse.urlparse(url.strip())
     if parsed.scheme and parsed.netloc:
         return f"{parsed.scheme}://{parsed.netloc}"
     return url.rstrip("/")
 
-def extract_reference_tokens(query: str) -> List[str]:
-    q_clean = query.strip()
+@functools.lru_cache(maxsize=1024)
+def _extract_reference_tokens_cached(q_clean: str) -> Tuple[str, ...]:
     tokens = []
     
     # 1. Compound references (e.g. 126518LN-0004, 4200H/222A-B934, 5711/1A-010)
@@ -511,7 +587,10 @@ def extract_reference_tokens(query: str) -> List[str]:
         if t not in seen and len(t) >= 3:
             seen.add(t)
             result.append(t)
-    return result
+    return tuple(result)
+
+def extract_reference_tokens(query: str) -> List[str]:
+    return list(_extract_reference_tokens_cached(query.strip()))
 
 def get_best_dealer_query(query: str) -> str:
     q_clean = query.strip()
@@ -536,8 +615,8 @@ def get_best_dealer_query(query: str) -> str:
             
     return tokens[0].upper()
 
-def extract_query_brands(query: str) -> List[str]:
-    q_low = query.lower()
+@functools.lru_cache(maxsize=1024)
+def _extract_query_brands_cached(q_low: str) -> Tuple[str, ...]:
     found_brands = []
     
     for brand, synonyms in KNOWN_BRANDS.items():
@@ -550,7 +629,10 @@ def extract_query_brands(query: str) -> List[str]:
                 found_brands.append(brand)
                 break
                 
-    return found_brands
+    return tuple(found_brands)
+
+def extract_query_brands(query: str) -> List[str]:
+    return list(_extract_query_brands_cached(query.lower()))
 
 def normalize_watch_query(query: str) -> List[str]:
     q_clean = clean_text(query)
@@ -672,7 +754,7 @@ def _detect_bot_block(status_code: int, headers: Any, body_preview: str) -> Opti
         return "Rate limited (HTTP 429)"
     return None
 
-async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> Dict[str, Any]:
+async def _fetch_url_uncached(url: str, timeout: float = 6.5, retries: int = 2) -> Dict[str, Any]:
     client = get_async_client()
     last_err: Optional[Exception] = None
     last_error_type = "error"
@@ -696,7 +778,7 @@ async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> D
                 await asyncio.sleep(0.4 * (attempt + 1))
                 continue
 
-            return {
+            result = {
                 "status": resp.status_code,
                 "text": resp.text,
                 "url": str(resp.url),
@@ -705,6 +787,8 @@ async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> D
                 "block_reason": block_reason,
                 "error_type": "blocked" if block_reason else None,
             }
+            _raw_http_cache_set(url, result)
+            return result
         except httpx.TimeoutException as e:
             last_err = e
             last_error_type = "timeout"
@@ -724,6 +808,45 @@ async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> D
         "error_type": last_error_type,
         "error": "Request timed out" if last_error_type == "timeout" else str(last_err),
     }
+
+
+async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> Dict[str, Any]:
+    # 1. Short-TTL raw URL cache (so e.g. 5230G-001 and 5230G-014 share one dealer fetch)
+    cached = _raw_http_cache_get(url)
+    if cached is not None:
+        return cached
+
+    # 2. In-flight request coalescing (prevents duplicate concurrent fetches when batch searches overlap)
+    inflight = _INFLIGHT_FETCHES.get(url)
+    if inflight is not None and not inflight.done():
+        try:
+            res = await asyncio.shield(inflight)
+            return dict(res)
+        except asyncio.CancelledError:
+            # If the primary caller was cancelled (not us), fall through and fetch directly
+            if asyncio.current_task() and asyncio.current_task().cancelling():
+                raise
+        except Exception:
+            pass
+
+    loop = asyncio.get_running_loop()
+    fut: asyncio.Future = loop.create_future()
+    _INFLIGHT_FETCHES[url] = fut
+    try:
+        res = await _fetch_url_uncached(url, timeout=timeout, retries=retries)
+        if not fut.done():
+            fut.set_result(res)
+        return res
+    except BaseException as exc:
+        if not fut.done():
+            if isinstance(exc, asyncio.CancelledError):
+                fut.cancel()
+            else:
+                fut.set_exception(exc)
+        raise
+    finally:
+        if _INFLIGHT_FETCHES.get(url) is fut:
+            _INFLIGHT_FETCHES.pop(url, None)
 
 
 def _record_fetch_meta(resp: Dict[str, Any], meta: Optional[Dict[str, Any]]) -> None:
@@ -765,7 +888,7 @@ async def search_shopify_async(
 
     if resp.get("status") == 200 and "json" in resp.get("content_type", ""):
         try:
-            data = json.loads(resp["text"])
+            data = json_loads(resp["text"])
             raw_prods = data.get("resources", {}).get("results", {}).get("products", [])
             if meta is not None:
                 meta["shopify_api_ok"] = True
@@ -834,7 +957,7 @@ async def search_woocommerce_async(
 
     if resp.get("status") == 200 and "json" in resp.get("content_type", ""):
         try:
-            raw_prods = json.loads(resp["text"])
+            raw_prods = json_loads(resp["text"])
             if not isinstance(raw_prods, list):
                 return []
             if meta is not None:
@@ -1375,19 +1498,32 @@ async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dic
         and effective_platform not in ("shopify", "woocommerce")
     ):
         encoded_q = urllib.parse.quote(dealer_q)
-        fallback_paths = [
-            f"{origin}/search?q={encoded_q}",
-            f"{origin}/?s={encoded_q}&post_type=product",
-            f"{origin}/?s={encoded_q}",
+        default_templates = [
+            "{origin}/search?q={q}",
+            "{origin}/?s={q}&post_type=product",
+            "{origin}/?s={q}",
         ]
-        for path in fallback_paths:
+        learned_tpl = _LEARNED_HTML_PATH.get(origin)
+        if learned_tpl and learned_tpl in default_templates:
+            # Try the previously winning HTML path first (skipping known dead 404 paths before it)
+            idx = default_templates.index(learned_tpl)
+            fallback_templates = default_templates[idx:]
+        else:
+            fallback_templates = default_templates
+
+        for tpl in fallback_templates:
+            path = tpl.format(origin=origin, q=encoded_q)
+            site_meta["html_200_ok"] = False
             prods = await scrape_html_search_async(origin, path, query, timeout=timeout, meta=site_meta)
+            if site_meta.get("html_200_ok") and not learned_tpl:
+                _learn_html_path(origin, tpl)
+                learned_tpl = tpl
             if prods:
                 return _finalize_matches(prods)
             if site_meta.get("blocked") or site_meta.get("error_type") == "timeout":
                 break
             # If WooCommerce product search answered 200 OK cleanly, skip generic WP blog ?s= fallback
-            if "post_type=product" in path and site_meta.get("is_woocommerce_html"):
+            if "post_type=product" in tpl and site_meta.get("is_woocommerce_html"):
                 break
 
     if site_meta.get("blocked"):
@@ -1454,8 +1590,8 @@ class MultiSiteSearcher:
                 "error": str(e)
             }
 
-    async def search_all(self, sites: List[Dict], query: str, max_total_wait: float = 5.0) -> List[Dict[str, Any]]:
-        enabled_sites = [s for s in sites if s.get("enabled", True)]
+    async def search_all(self, sites: List[Dict], query: str, max_total_wait: float = 15.0) -> List[Dict[str, Any]]:
+        enabled_sites = order_sites_for_speed([s for s in sites if s.get("enabled", True)])
         if not enabled_sites:
             return []
             

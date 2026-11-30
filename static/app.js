@@ -616,7 +616,35 @@
       }
     }
 
+    const pendingPillUpdates = new Map();
+    let pillUpdateRafId = null;
+
+    function flushPendingPillUpdates() {
+      pillUpdateRafId = null;
+      if (pendingPillUpdates.size === 0) return;
+      pendingPillUpdates.forEach((args) => {
+        const pill = args.pill || document.getElementById(`pill-${args.siteId}`);
+        if (pill) {
+          updateSitePillState(pill, args.site, args.matchCount, args.statusInfo, args.activeQuery, args.isPulse);
+        }
+      });
+      pendingPillUpdates.clear();
+    }
+
+    function scheduleSitePillUpdate(pill, site, matchCount, statusInfo, activeQuery = '', isPulse = false) {
+      if (!site || !site.id) return;
+      pendingPillUpdates.set(site.id, { pill, siteId: site.id, site, matchCount, statusInfo, activeQuery, isPulse });
+      if (!pillUpdateRafId) {
+        pillUpdateRafId = requestAnimationFrame(flushPendingPillUpdates);
+      }
+    }
+
     function finalizeSitePills(siteMatchesMap, siteStatusMap = {}, activeQuery = '') {
+      if (pillUpdateRafId) {
+        cancelAnimationFrame(pillUpdateRafId);
+        pillUpdateRafId = null;
+      }
+      pendingPillUpdates.clear();
       if (!sitePillsContainer) return;
       const enabledSites = currentSites.filter(s => s.enabled);
       
@@ -634,6 +662,11 @@
         searchAbortController.abort();
         searchAbortController = null;
       }
+      if (pillUpdateRafId) {
+        cancelAnimationFrame(pillUpdateRafId);
+        pillUpdateRafId = null;
+      }
+      pendingPillUpdates.clear();
       
       clearInterval(timerInterval);
       isSearching = false;
@@ -716,13 +749,17 @@
       resultsSummaryText.textContent = `Searching ${enabledSites.length} websites...`;
 
       sitePillsContainer.innerHTML = '';
+      const pillFrag = document.createDocumentFragment();
+      const pillsById = {};
       enabledSites.forEach(s => {
         const pill = document.createElement('div');
         pill.id = `pill-${s.id}`;
         pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-400 flex items-center gap-1.5 transition-all';
         pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${escapeHtml(s.name)}</span>`;
-        sitePillsContainer.appendChild(pill);
+        pillsById[s.id] = pill;
+        pillFrag.appendChild(pill);
       });
+      sitePillsContainer.appendChild(pillFrag);
 
       searchStartTime = Date.now();
       timerInterval = setInterval(() => {
@@ -737,13 +774,13 @@
       try {
         await streamQuerySse(query, searchAbortController.signal, (sr) => {
           const matches = (sr.products || []).length;
-          const pill = document.getElementById(`pill-${sr.site_id}`);
+          const pill = pillsById[sr.site_id] || document.getElementById(`pill-${sr.site_id}`);
           const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
           siteStatusMap[sr.site_id] = { status: sr.status || 'success', error: sr.error || '' };
 
           if (matches > 0) {
             siteMatchesMap[sr.site_id] = matches;
-            updateSitePillState(pill, siteObj, matches, siteStatusMap[sr.site_id], query, true);
+            scheduleSitePillUpdate(pill, siteObj, matches, siteStatusMap[sr.site_id], query, true);
             sr.products.forEach(p => {
               p.matched_reference = query;
               p.site_name = sr.site_name;
@@ -754,7 +791,7 @@
             totalMatchesBadge.textContent = currentResults.length;
             resultsSummaryText.textContent = `Streaming results: Found ${currentResults.length} matching items so far...`;
           } else if (pill) {
-            updateSitePillState(pill, siteObj, 0, siteStatusMap[sr.site_id], query, false);
+            scheduleSitePillUpdate(pill, siteObj, 0, siteStatusMap[sr.site_id], query, false);
           }
         });
 
@@ -823,13 +860,17 @@
       const sitesById = Object.fromEntries(enabledSites.map(s => [s.id, s]));
 
       sitePillsContainer.innerHTML = '';
+      const batchPillFrag = document.createDocumentFragment();
+      const pillsById = {};
       enabledSites.forEach(s => {
         const pill = document.createElement('div');
         pill.id = `pill-${s.id}`;
         pill.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/60 border border-slate-800 text-slate-400 flex items-center gap-1.5 transition-all';
         pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-600"></span><span>${escapeHtml(s.name)}</span>`;
-        sitePillsContainer.appendChild(pill);
+        pillsById[s.id] = pill;
+        batchPillFrag.appendChild(pill);
       });
+      sitePillsContainer.appendChild(batchPillFrag);
 
       searchStartTime = Date.now();
       timerInterval = setInterval(() => {
@@ -838,40 +879,64 @@
       }, 100);
 
       try {
-        for (let i = 0; i < totalRefs; i++) {
-          if (!isBatchRunning) break;
-          const ref = selectedList[i];
-          updateProtectedLaunchpad(ref);
-          
-          searchStatusText.innerHTML = `Streaming Reference <strong class="text-amber-400">${i + 1}/${totalRefs}</strong>: <span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(ref)}</span> across ${enabledSites.length} websites...`;
-          resultsSummaryText.textContent = `Streaming ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
+        // Pipeline up to 2 references concurrently; shared root refs (e.g. 5230G-001 & 5230G-014) coalesce on backend
+        const batchConcurrency = Math.min(2, totalRefs);
+        let nextRefIdx = 0;
+        let completedRefs = 0;
+        const activeRefs = new Set();
 
-          await streamQuerySse(ref, searchAbortController.signal, (sr) => {
-            const siteMatches = (sr.products || []).length;
-            const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
-            if (sr.status && sr.status !== 'success') {
-              siteStatusMap[sr.site_id] = { status: sr.status, error: sr.error || '' };
-            } else if (!siteStatusMap[sr.site_id]) {
-              siteStatusMap[sr.site_id] = { status: 'success', error: '' };
-            }
-            if (siteMatches > 0) {
-              siteCumulativeMatches[sr.site_id] = (siteCumulativeMatches[sr.site_id] || 0) + siteMatches;
-              sr.products.forEach(p => {
-                p.matched_reference = ref;
-                p.site_name = sr.site_name;
-                p.site_url = sr.site_url;
-                currentResults.push(p);
-                appendResultCard(p, `Watchlist (${totalRefs} refs)`);
+        const updateBatchStatus = () => {
+          const activeHtml = Array.from(activeRefs)
+            .map(r => `<span class="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">${escapeHtml(r)}</span>`)
+            .join(' ');
+          searchStatusText.innerHTML = `Streaming Watchlist (<strong class="text-amber-400">${completedRefs}/${totalRefs}</strong> done): ${activeHtml || ''} across ${enabledSites.length} websites...`;
+          resultsSummaryText.textContent = `Streaming ${completedRefs}/${totalRefs} references complete... (${currentResults.length} matches found so far)`;
+        };
+
+        const runWorker = async () => {
+          while (isBatchRunning) {
+            const myIdx = nextRefIdx++;
+            if (myIdx >= totalRefs) break;
+            const ref = selectedList[myIdx];
+            activeRefs.add(ref);
+            updateProtectedLaunchpad(ref);
+            updateBatchStatus();
+
+            try {
+              await streamQuerySse(ref, searchAbortController.signal, (sr) => {
+                const siteMatches = (sr.products || []).length;
+                const siteObj = sitesById[sr.site_id] || { id: sr.site_id, name: sr.site_name, url: sr.site_url };
+                if (sr.status && sr.status !== 'success') {
+                  siteStatusMap[sr.site_id] = { status: sr.status, error: sr.error || '' };
+                } else if (!siteStatusMap[sr.site_id]) {
+                  siteStatusMap[sr.site_id] = { status: 'success', error: '' };
+                }
+                if (siteMatches > 0) {
+                  siteCumulativeMatches[sr.site_id] = (siteCumulativeMatches[sr.site_id] || 0) + siteMatches;
+                  sr.products.forEach(p => {
+                    p.matched_reference = ref;
+                    p.site_name = sr.site_name;
+                    p.site_url = sr.site_url;
+                    currentResults.push(p);
+                    appendResultCard(p, `Watchlist (${totalRefs} refs)`);
+                  });
+                  totalMatchesBadge.textContent = currentResults.length;
+                  resultsSummaryText.textContent = `Streaming ${completedRefs}/${totalRefs} references complete... (${currentResults.length} matches found so far)`;
+                }
+                const pill = pillsById[sr.site_id] || document.getElementById(`pill-${sr.site_id}`);
+                if (pill) {
+                  scheduleSitePillUpdate(pill, siteObj, siteCumulativeMatches[sr.site_id] || 0, siteStatusMap[sr.site_id], ref, siteMatches > 0);
+                }
               });
-              totalMatchesBadge.textContent = currentResults.length;
-              resultsSummaryText.textContent = `Streaming ${i + 1} of ${totalRefs} references... (${currentResults.length} matches found so far)`;
+            } finally {
+              activeRefs.delete(ref);
+              completedRefs++;
+              if (isBatchRunning) updateBatchStatus();
             }
-            const pill = document.getElementById(`pill-${sr.site_id}`);
-            if (pill) {
-              updateSitePillState(pill, siteObj, siteCumulativeMatches[sr.site_id] || 0, siteStatusMap[sr.site_id], ref, siteMatches > 0);
-            }
-          });
-        }
+          }
+        };
+
+        await Promise.all(Array.from({ length: batchConcurrency }, () => runWorker()));
 
         clearInterval(timerInterval);
         const finalElapsed = ((Date.now() - searchStartTime) / 1000).toFixed(1);

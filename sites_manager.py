@@ -11,6 +11,7 @@ DEFAULT_GDOC_FILE_ID = "1QQ5nj6pgv90nfKKa93L4hpK10lato-7b"
 
 KNOWN_SHOPIFY_DOMAINS = {
     "acollectedman.com",
+    "adm-horloger.com",
     "affordableswisswatchesinc.com",
     "aiswatches.com",
     "analogshift.com",
@@ -21,19 +22,24 @@ KNOWN_SHOPIFY_DOMAINS = {
     "chpremier.com",
     "collectorswatches.com",
     "dannysvintagewatches.com",
+    "demesy.com",
     "elementintime.com",
     "empiretimeny.com",
     "eurowatchoc.com",
     "exquisitetimepieces.com",
     "falkwatches.com",
+    "gandgtimepieces.com",
     "grailzee.com",
     "grandcaliber.com",
+    "hairspring.com",
     "hammatimecollection.com",
     "horologyxchange.com",
     "huntingtoncompany.com",
     "jjtimepiececo.com",
+    "lepetitsuissewatches.com",
     "lvmwtimepieces.com",
     "manfredijewels.com",
+    "materialgood.com",
     "mttimepieces.net",
     "mywatchllc.com",
     "pduggan.com",
@@ -41,19 +47,43 @@ KNOWN_SHOPIFY_DOMAINS = {
     "perpetualtt.com",
     "phigora.com",
     "solanawatches.com",
+    "ssongwatches.com",
     "sylvans.com",
     "teddybaldassarre.com",
     "thekeystone.com",
     "theluxurywatchcompany.com",
     "thestellariscollection.com",
     "topperjewelers.com",
+    "vanrijkestatejewellers.com",
     "vookum.com",
     "watchesinl.com",
     "watchesofswitzerland.com",
     "watchguys.com",
+    "watchthethronetimepieces.com",
     "wristaficionado.com",
     "wywatl.com"
 }
+
+KNOWN_WOOCOMMERCE_DOMAINS = {
+    "classicwatchny.com",
+    "collectability.com",
+    "luxurybazaar.com",
+    "massluxurytimepieces.com",
+    "mentawatches.com",
+    "nashvillewatch.com",
+    "nywatchmarket.com",
+    "thecrowntimepiece.com",
+    "thewatchbuyersgroup.com",
+    "wolvyn.com",
+}
+
+def _infer_known_platform(url: str, fallback: str = "auto") -> str:
+    low = (url or "").lower()
+    if any(dom in low for dom in KNOWN_SHOPIFY_DOMAINS):
+        return "shopify"
+    if any(dom in low for dom in KNOWN_WOOCOMMERCE_DOMAINS):
+        return "woocommerce"
+    return fallback or "auto"
 
 _SITES_CACHE_KEY: Optional[tuple] = None
 _SITES_CACHE_DATA: Optional[List[Dict]] = None
@@ -130,8 +160,8 @@ def add_site(url: str, name: Optional[str] = None, category: str = "Dealer", cus
             
     site_name = name.strip() if name and name.strip() else extract_name_from_url(cleaned_url)
     
-    # Auto-detect Shopify
-    is_shopify = any(dom in cleaned_url.lower() for dom in KNOWN_SHOPIFY_DOMAINS)
+    # Auto-detect Shopify / WooCommerce
+    detected_platform = _infer_known_platform(cleaned_url, fallback=platform or "auto")
     
     new_site = {
         "id": f"site-{str(uuid.uuid4())[:6]}",
@@ -140,7 +170,7 @@ def add_site(url: str, name: Optional[str] = None, category: str = "Dealer", cus
         "enabled": True,
         "category": category.strip() or "Dealer",
         "custom_search_url": custom_search_url.strip(),
-        "platform": "shopify" if is_shopify else (platform or "auto")
+        "platform": detected_platform
     }
     sites.append(new_site)
     save_sites(sites)
@@ -240,7 +270,6 @@ def set_raw_sites_text(raw_text: str, category: str = "Dealer") -> List[Dict]:
             new_sites.append(site)
         else:
             site_name = name.strip() if name and name.strip() else extract_name_from_url(cleaned_url)
-            is_shopify = any(dom in key for dom in KNOWN_SHOPIFY_DOMAINS)
             new_sites.append({
                 "id": f"site-{str(uuid.uuid4())[:6]}",
                 "name": site_name,
@@ -248,7 +277,7 @@ def set_raw_sites_text(raw_text: str, category: str = "Dealer") -> List[Dict]:
                 "enabled": True,
                 "category": "Forum" if any(f in key for f in ["forum", "reddit", "timezone", "recon", "patrol"]) else (category.strip() or "Dealer"),
                 "custom_search_url": "",
-                "platform": "shopify" if is_shopify else "auto"
+                "platform": _infer_known_platform(key)
             })
 
     save_sites(new_sites)
@@ -344,7 +373,6 @@ def sync_from_google_drive(doc_url_or_id: Optional[str] = None) -> Dict[str, Any
                         new_sites.append(merged)
                     else:
                         name = extract_name_from_url(clean)
-                        is_shopify = any(dom in clean.lower() for dom in KNOWN_SHOPIFY_DOMAINS)
                         new_id = f"site-{idx+1:03d}"
                         while new_id in used_ids:
                             new_id = f"site-{str(uuid.uuid4())[:6]}"
@@ -355,7 +383,7 @@ def sync_from_google_drive(doc_url_or_id: Optional[str] = None) -> Dict[str, Any
                             "url": clean,
                             "enabled": True,
                             "category": "Forum" if any(f in clean.lower() for f in ["forum", "reddit", "timezone", "recon", "patrol"]) else "Dealer",
-                            "platform": "shopify" if is_shopify else "auto",
+                            "platform": _infer_known_platform(clean),
                             "custom_search_url": ""
                         })
                 

@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.3.0"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
@@ -574,12 +574,12 @@ async def search_stream(request: Request, query: str):
         raise HTTPException(status_code=400, detail="Query parameter is required")
         
     sites = sites_manager.load_sites()
-    enabled_sites = [s for s in sites if s.get("enabled", True)]
+    enabled_sites = search_engine.order_sites_for_speed([s for s in sites if s.get("enabled", True)])
     
     async def event_generator():
         tasks = [asyncio.create_task(searcher.search_site(site, query)) for site in enabled_sites]
         try:
-            yield f"data: {json.dumps({'type': 'init', 'total_sites': len(enabled_sites), 'query': query})}\n\n"
+            yield f"data: {search_engine.json_dumps({'type': 'init', 'total_sites': len(enabled_sites), 'query': query})}\n\n"
             
             # Parallel progressive execution with asyncio.as_completed
             for future in asyncio.as_completed(tasks):
@@ -587,7 +587,7 @@ async def search_stream(request: Request, query: str):
                     break
                 try:
                     res = await future
-                    yield f"data: {json.dumps({'type': 'site_result', 'data': res})}\n\n"
+                    yield f"data: {search_engine.json_dumps({'type': 'site_result', 'data': res})}\n\n"
                 except asyncio.CancelledError:
                     break
                 except Exception as e:
@@ -597,9 +597,9 @@ async def search_stream(request: Request, query: str):
                         "products": [],
                         "error": str(e)
                     }
-                    yield f"data: {json.dumps({'type': 'site_result', 'data': err_payload})}\n\n"
+                    yield f"data: {search_engine.json_dumps({'type': 'site_result', 'data': err_payload})}\n\n"
                     
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            yield f"data: {search_engine.json_dumps({'type': 'done'})}\n\n"
         finally:
             # Always cancel any remaining in-flight dealer tasks on disconnect / stop search
             pending = [t for t in tasks if not t.done()]
