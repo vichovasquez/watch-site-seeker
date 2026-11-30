@@ -15,7 +15,7 @@
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
-    "custom_search_url": ""
+    "custom_search_url": "https://www.1stdibs.com/search/?q={query}"
   },
   {
     "id": "site-065",
@@ -1095,7 +1095,7 @@
     "enabled": true,
     "category": "Dealer",
     "platform": "auto",
-    "custom_search_url": "https://www.windvintage.com/shop?s={query}"
+    "custom_search_url": "https://www.windvintage.com/search?q={query}"
   },
   {
     "id": "site-097",

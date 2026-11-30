@@ -76,7 +76,7 @@ def get_async_client() -> httpx.AsyncClient:
     global _ASYNC_CLIENT
     if _ASYNC_CLIENT is None or _ASYNC_CLIENT.is_closed:
         limits = httpx.Limits(max_keepalive_connections=150, max_connections=250, keepalive_expiry=30.0)
-        timeout = httpx.Timeout(connect=3.0, read=4.5, write=4.5, pool=5.0)
+        timeout = httpx.Timeout(connect=4.0, read=6.5, write=5.0, pool=8.0)
         _ASYNC_CLIENT = httpx.AsyncClient(
             limits=limits,
             timeout=timeout,
@@ -672,7 +672,7 @@ def _detect_bot_block(status_code: int, headers: Any, body_preview: str) -> Opti
         return "Rate limited (HTTP 429)"
     return None
 
-async def fetch_url_async(url: str, timeout: float = 4.5, retries: int = 2) -> Dict[str, Any]:
+async def fetch_url_async(url: str, timeout: float = 6.5, retries: int = 2) -> Dict[str, Any]:
     client = get_async_client()
     last_err: Optional[Exception] = None
     last_error_type = "error"
@@ -708,8 +708,8 @@ async def fetch_url_async(url: str, timeout: float = 4.5, retries: int = 2) -> D
         except httpx.TimeoutException as e:
             last_err = e
             last_error_type = "timeout"
-            if attempt < retries - 1:
-                await asyncio.sleep(0.15)
+            # Don't double-wait on a full read timeout; a single timeout already waited the full budget
+            break
         except Exception as e:
             last_err = e
             last_error_type = "error"
@@ -931,9 +931,100 @@ def _html_might_match(html: str, query: str) -> bool:
     return any(w in html_low for w in words)
 
 
+_NO_RESULT_HEADING_MARKERS = (
+    "no results",
+    "didn't find",
+    "did not find",
+    "0 results",
+    "nothing found",
+    "no products",
+    "no items found",
+    "search results for",
+    "showing results for",
+    "you searched for",
+    "sorry, no",
+)
+
+
+def _extract_1stdibs_products(html: str, final_url: str, query: str) -> List[Dict]:
+    """Fast regex/JSON extractor for 1stDibs search pages with exact USD prices, photos, and sold filtering."""
+    url_map: Dict[str, str] = {}
+    for m in re.finditer(r'href="(/jewelry/watches/[^"]*/id-(j_\d+)/?)"', html):
+        url_map.setdefault(m.group(2), "https://www.1stdibs.com" + m.group(1))
+    for m in re.finditer(r'href="(/[^"]*/id-(j_\d+)/?)"', html):
+        url_map.setdefault(m.group(2), "https://www.1stdibs.com" + m.group(1))
+
+    products: List[Dict] = []
+    seen_ids = set()
+    for m in re.finditer(
+        r'"isSold":(true|false)[^\{]{0,160}"ecommerceTrackingParams":\{(.*?)"convertedAmounts":\{([^}]*)\}',
+        html,
+    ):
+        is_sold = (m.group(1) == "true")
+        if is_sold:
+            continue
+        block = m.group(2)
+        conv = m.group(3)
+        id_m = re.search(r'"id":"([^"]+)"', block)
+        name_m = re.search(r'"name":"((?:[^"\\]|\\.)*)"', block)
+        if not (id_m and name_m):
+            continue
+        item_id = id_m.group(1)
+        if item_id in seen_ids:
+            continue
+        try:
+            title = json.loads(f'"{name_m.group(1)}"')
+        except Exception:
+            title = name_m.group(1)
+        title = RE_WHITESPACE.sub(" ", title).strip()
+        p_url = url_map.get(item_id) or final_url
+        score = calculate_match_score(query, title, "", p_url)
+        if score < 0.70:
+            continue
+
+        usd_m = re.search(r'"USD":([0-9.]+)', conv)
+        price_m = re.search(r'"price":([0-9.]+)', block)
+        usd_val = 0.0
+        try:
+            if usd_m:
+                usd_val = float(usd_m.group(1))
+            elif price_m:
+                usd_val = float(price_m.group(1))
+        except ValueError:
+            usd_val = 0.0
+        price_str = format_shopify_price(usd_val, "USD") if usd_val > 0 else "Inquire"
+
+        num_id = item_id.split("_")[-1]
+        img_m = re.search(
+            rf'https://a\.1stdibscdn\.com/[^"\'\s<>\\]*{re.escape(num_id)}[^"\'\s<>\\]*?\.(?:jpe?g|png|webp)',
+            html,
+        )
+        img_url = img_m.group(0) if img_m else ""
+
+        seen_ids.add(item_id)
+        products.append({
+            "title": title[:140],
+            "url": p_url,
+            "price": price_str,
+            "image": img_url,
+            "score": round(score, 2),
+            "source": "1stDibs",
+        })
+        if len(products) >= 15:
+            break
+
+    return products
+
+
 def _parse_html_products_sync(base_url: str, final_url: str, html: str, query: str) -> List[Dict]:
     if not _html_might_match(html, query):
         return []
+
+    # 0. Fast Specialized Extractor for 1stDibs (skips 1.5MB BeautifulSoup parse & captures exact USD prices)
+    if "1stdibs.com" in base_url:
+        dibs_prods = _extract_1stdibs_products(html, final_url, query)
+        if dibs_prods or '"ecommerceTrackingParams"' in html or "we didn't find any results" in html.lower():
+            return dibs_prods
 
     soup = BeautifulSoup(html, PARSER_ENGINE)
     products = []
@@ -1045,7 +1136,9 @@ def _parse_html_products_sync(base_url: str, final_url: str, html: str, query: s
         h1 = soup.find("h1")
         if h1:
             h1_title = RE_WHITESPACE.sub(" ", h1.get_text(" ", strip=True)).strip()
-            if h1_title and len(h1_title) >= 5:
+            h1_low = h1_title.lower()
+            is_no_result_heading = any(marker in h1_low for marker in _NO_RESULT_HEADING_MARKERS)
+            if h1_title and len(h1_title) >= 5 and not is_no_result_heading:
                 trans_h1 = translate_to_english(h1_title)
                 h1_score = calculate_match_score(query, trans_h1, "", final_url)
                 if h1_score >= 0.70:
@@ -1121,7 +1214,7 @@ async def scrape_html_search_async(
     return await asyncio.to_thread(_parse_html_products_sync, base_url, final_url, html, query)
 
 
-async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dict[str, Any]:
+async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dict[str, Any]:
     base_url = site["url"].rstrip("/")
     site_id = site.get("id")
     site_name = site.get("name", "Store")
@@ -1167,65 +1260,110 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
         DEALER_LATENCY_STATS[site_id] = time.time() - t0
         return result_payload
 
-    # 1. Custom Search URL Override (authoritative for custom non-API sites)
+    # 1. Custom Search URL Override (authoritative for custom/non-API sites; confirmed Shopify/Woo try fast JSON API first)
     custom_answered_ok = False
-    if custom_search_url:
+    if custom_search_url and platform not in ("shopify", "woocommerce"):
         formatted_url = custom_search_url.replace("{q}", urllib.parse.quote(dealer_q)).replace("{query}", urllib.parse.quote(dealer_q))
         prods = await scrape_html_search_async(base_url, formatted_url, query, timeout=timeout, meta=site_meta)
         if prods:
             return _finalize_matches(prods)
-        if site_meta.get("html_200_ok") and platform not in ("shopify", "woocommerce"):
+        if site_meta.get("html_200_ok"):
             # Custom search URL returned 200 OK cleanly with 0 matches — skip redundant fallback probes
             custom_answered_ok = True
 
-    # 2. Shopify Search (Suggest API & fallback) — skip if already blocked or answered by custom URL
-    if not custom_answered_ok and not site_meta.get("blocked") and effective_platform in ("shopify", "auto"):
-        prods = await search_shopify_async(
-            base_url,
-            dealer_q,
-            original_query=query,
-            timeout=timeout,
-            currency=site_currency,
-            meta=site_meta,
-            try_html_fallback=(platform == "shopify"),
-        )
-        if site_meta.get("shopify_api_ok"):
-            _learn_platform(origin, "shopify")
-        if prods:
-            return _finalize_matches(prods)
+    # 2. Structured Store API Probing (Shopify Suggest API & WooCommerce Store API)
+    if not custom_answered_ok and not site_meta.get("blocked"):
+        if effective_platform == "auto":
+            # Probe Shopify and WooCommerce concurrently on cold 'auto' sites to cut waterfall latency in half
+            probe_timeout = min(timeout, 4.5)
+            shopify_meta: Dict[str, Any] = {}
+            woo_meta: Dict[str, Any] = {}
+            shopify_prods, woo_prods = await asyncio.gather(
+                search_shopify_async(
+                    base_url,
+                    dealer_q,
+                    original_query=query,
+                    timeout=probe_timeout,
+                    currency=site_currency,
+                    meta=shopify_meta,
+                    try_html_fallback=False,
+                ),
+                search_woocommerce_async(
+                    base_url,
+                    dealer_q,
+                    original_query=query,
+                    timeout=probe_timeout,
+                    currency=site_currency,
+                    meta=woo_meta,
+                ),
+            )
+            if shopify_meta.get("shopify_api_ok"):
+                site_meta["shopify_api_ok"] = True
+                _learn_platform(origin, "shopify")
+            if woo_meta.get("woocommerce_api_ok"):
+                site_meta["woocommerce_api_ok"] = True
+                _learn_platform(origin, "woocommerce")
 
-    # 2.5. WooCommerce Store API Search — exact prices, currencies, and photos for WordPress/WooCommerce stores
-    if (
-        not custom_answered_ok
-        and not site_meta.get("blocked")
-        and site_meta.get("error_type") != "timeout"
-        and not site_meta.get("shopify_api_ok")
-        and effective_platform in ("woocommerce", "auto")
-    ):
-        prods = await search_woocommerce_async(
-            base_url,
-            dealer_q,
-            original_query=query,
-            timeout=timeout,
-            currency=site_currency,
-            meta=site_meta,
-        )
-        if site_meta.get("woocommerce_api_ok"):
-            _learn_platform(origin, "woocommerce")
-        if prods:
-            return _finalize_matches(prods)
+            if shopify_prods:
+                return _finalize_matches(shopify_prods)
+            if woo_prods:
+                return _finalize_matches(woo_prods)
 
-    # Remember non-API sites so subsequent queries skip dead Shopify/WooCommerce JSON probes
-    if (
-        platform == "auto"
-        and not custom_answered_ok
-        and not site_meta.get("blocked")
-        and site_meta.get("error_type") != "timeout"
-        and not site_meta.get("shopify_api_ok")
-        and not site_meta.get("woocommerce_api_ok")
-        and learned_platform is None
-    ):
-        _learn_platform(origin, "html_only")
+            # Merge metadata cleanly: only mark timeout/blocked if probes didn't return a clean non-blocked HTTP response
+            if shopify_meta.get("blocked") and (woo_meta.get("blocked") or not woo_meta.get("http_status")):
+                site_meta["blocked"] = True
+                site_meta["block_reason"] = shopify_meta.get("block_reason") or woo_meta.get("block_reason")
+            elif woo_meta.get("blocked") and not shopify_meta.get("http_status"):
+                site_meta["blocked"] = True
+                site_meta["block_reason"] = woo_meta.get("block_reason")
+            elif shopify_meta.get("error_type") == "timeout" and woo_meta.get("error_type") == "timeout":
+                site_meta["error_type"] = "timeout"
+                site_meta["error"] = "Request timed out"
+            else:
+                site_meta["http_status"] = shopify_meta.get("http_status") or woo_meta.get("http_status") or 0
+                if (
+                    not site_meta.get("shopify_api_ok")
+                    and not site_meta.get("woocommerce_api_ok")
+                    and shopify_meta.get("error_type") != "timeout"
+                    and woo_meta.get("error_type") != "timeout"
+                    and not shopify_meta.get("blocked")
+                    and not woo_meta.get("blocked")
+                ):
+                    _learn_platform(origin, "html_only")
+
+        elif effective_platform == "shopify":
+            prods = await search_shopify_async(
+                base_url,
+                dealer_q,
+                original_query=query,
+                timeout=timeout,
+                currency=site_currency,
+                meta=site_meta,
+                try_html_fallback=(platform == "shopify" and not custom_search_url),
+            )
+            if site_meta.get("shopify_api_ok"):
+                _learn_platform(origin, "shopify")
+            if prods:
+                return _finalize_matches(prods)
+            if custom_search_url and not site_meta.get("blocked") and not site_meta.get("shopify_api_ok"):
+                formatted_url = custom_search_url.replace("{q}", urllib.parse.quote(dealer_q)).replace("{query}", urllib.parse.quote(dealer_q))
+                prods = await scrape_html_search_async(base_url, formatted_url, query, timeout=timeout, meta=site_meta)
+                if prods:
+                    return _finalize_matches(prods)
+
+        elif effective_platform == "woocommerce":
+            prods = await search_woocommerce_async(
+                base_url,
+                dealer_q,
+                original_query=query,
+                timeout=timeout,
+                currency=site_currency,
+                meta=site_meta,
+            )
+            if site_meta.get("woocommerce_api_ok"):
+                _learn_platform(origin, "woocommerce")
+            if prods:
+                return _finalize_matches(prods)
 
     # 3. General HTML Search Fallback — skip if blocked, timed out, answered by custom URL, or confirmed API store
     if (
@@ -1270,16 +1408,28 @@ async def async_search_site(site: Dict, query: str, timeout: float = 4.5) -> Dic
 
 
 class MultiSiteSearcher:
-    def __init__(self, timeout: float = 4.5, max_site_budget: float = 6.5):
+    def __init__(self, timeout: float = 6.5, max_site_budget: float = 14.0, max_concurrency: int = 45):
         self.timeout = timeout
         self.max_site_budget = max_site_budget
+        self.max_concurrency = max_concurrency
+        self._sem: Optional[asyncio.Semaphore] = None
+        self._sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._sem is None or self._sem_loop is not loop:
+            self._sem = asyncio.Semaphore(self.max_concurrency)
+            self._sem_loop = loop
+        return self._sem
 
     async def search_site(self, site: Dict, query: str) -> Dict[str, Any]:
+        sem = self._get_semaphore()
         try:
-            return await asyncio.wait_for(
-                async_search_site(site, query, self.timeout),
-                timeout=self.max_site_budget,
-            )
+            async with sem:
+                return await asyncio.wait_for(
+                    async_search_site(site, query, self.timeout),
+                    timeout=self.max_site_budget,
+                )
         except asyncio.TimeoutError:
             return {
                 "site_id": site.get("id"),

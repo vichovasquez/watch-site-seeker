@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.2.1"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
@@ -101,7 +101,7 @@ static_dir = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dir):
     app.mount("/static", NoCacheStaticFiles(directory=static_dir), name="static")
 
-searcher = MultiSiteSearcher(timeout=4.5)
+searcher = MultiSiteSearcher(timeout=6.5, max_site_budget=14.0, max_concurrency=45)
 
 # ================= AUTHENTICATION ROUTES =================
 
