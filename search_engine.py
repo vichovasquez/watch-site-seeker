@@ -51,6 +51,9 @@ if _LXML_DIRECT:
         return lxml_etree.XPath(f"//{tag}[contains(concat(' ', normalize-space(@class), ' '), ' {cls} ')]")
 
     _XP_ALL_ANCHORS = lxml_etree.XPath("//a[@href]")
+    _XP_WATCHRECON_CARDS = _cls_xp("div", "galleryItemContainer")
+    _XP_WATCHRECON_LINK = lxml_etree.XPath("(.//*[contains(concat(' ', normalize-space(@class), ' '), ' subjectInfo ')]//a[@href])[1]")
+    _XP_WATCHRECON_PRICE = lxml_etree.XPath("(.//*[contains(concat(' ', normalize-space(@class), ' '), ' priceInfo ')])[1]")
     _XP_SPECIFIC_CARDS = [
         _cls_xp("li", "product"),
         _cls_xp("*", "product-card"),
@@ -1237,31 +1240,51 @@ def _parse_html_products_lxml(base_url: str, final_url: str, html: str, query: s
     products: List[Dict] = []
     seen_urls = set()
 
-    # 1. Specialized Parser for WatchRecon
+    # 1. Specialized Parser for WatchRecon (extracts exact .priceInfo + img.thumb from .galleryItemContainer)
     if "watchrecon.com" in base_url:
-        for a in _XP_ALL_ANCHORS(doc):
+        for card in _XP_WATCHRECON_CARDS(doc):
+            links = _XP_WATCHRECON_LINK(card) or _XP_FIRST_ANCHOR(card)
+            if not links:
+                continue
+            a = links[0]
             href = a.get("href") or ""
-            title_text = _lxml_text(a, " ")
-            if len(title_text) <= 10:
+            title_text = (a.get("title") or _lxml_text(a, " ")).strip()
+            if len(title_text) <= 8 or title_text.lower().startswith("query:"):
                 continue
             p_url = urllib.parse.urljoin(base_url, href)
-            if p_url in seen_urls:
+            if p_url in seen_urls or p_url.rstrip("/") == "https://www.watchrecon.com":
                 continue
             trans_title = translate_to_english(title_text)
             score = calculate_match_score(query, trans_title, "", p_url)
-            if score >= 0.70:
-                price_match = RE_PRICE_WATCHRECON.search(title_text)
-                price = convert_currency_to_usd(price_match.group(0)) if price_match else "Inquire"
-                seen_urls.add(p_url)
-                products.append({
-                    "title": trans_title[:120],
-                    "url": p_url,
-                    "price": price,
-                    "image": "",
-                    "score": round(score, 2),
-                })
-                if len(products) >= 15:
-                    break
+            if score < 0.70:
+                continue
+            price = "Inquire"
+            p_els = _XP_WATCHRECON_PRICE(card)
+            if p_els:
+                p_txt = _lxml_text(p_els[0], " ").strip()
+                pm = RE_PRICE_PATTERNS.search(p_txt) or RE_PRICE_WATCHRECON.search(p_txt)
+                if pm:
+                    price = convert_currency_to_usd(pm.group(0).strip())
+            if price == "Inquire":
+                pm = RE_PRICE_PATTERNS.search(title_text) or RE_PRICE_WATCHRECON.search(title_text)
+                if pm:
+                    price = convert_currency_to_usd(pm.group(0).strip())
+            img_url = ""
+            imgs = _XP_FIRST_IMG(card)
+            if imgs:
+                src = imgs[0].get("src") or ""
+                if src and not src.startswith("data:"):
+                    img_url = urllib.parse.urljoin(base_url, src)
+            seen_urls.add(p_url)
+            products.append({
+                "title": trans_title[:140],
+                "url": p_url,
+                "price": price,
+                "image": img_url,
+                "score": round(score, 2),
+            })
+            if len(products) >= 15:
+                break
         return products
 
     # 2. General / Japanese / Custom Dealer Extraction
@@ -1851,6 +1874,24 @@ async def _search_reddit_arctic_shift_async(
     return []
 
 
+async def _search_reddit_via_watchrecon_async(
+    clean_param: str,
+    target_q: str,
+    timeout: float = 6.5,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
+    """Zero-credential r/Watchexchange & r/watch_swap live index via WatchRecon's RWX+RWS filter."""
+    encoded_q = urllib.parse.quote(clean_param)
+    wr_url = f"https://www.watchrecon.com/?query={encoded_q}&source[]=RWX&source[]=RWS"
+    prods = await scrape_html_search_async("https://www.watchrecon.com", wr_url, target_q, timeout=timeout, meta=meta)
+    reddit_prods = []
+    for p in prods:
+        if "reddit.com" in (p.get("url") or "").lower():
+            p["source"] = "Reddit via WatchRecon"
+            reddit_prods.append(p)
+    return reddit_prods
+
+
 async def search_reddit_async(
     base_url: str,
     query: str,
@@ -1858,7 +1899,7 @@ async def search_reddit_async(
     timeout: float = 6.5,
     meta: Optional[Dict[str, Any]] = None,
 ) -> List[Dict]:
-    """Search r/Watchexchange via official Reddit OAuth2 API, falling back to public Arctic Shift archive."""
+    """Search r/Watchexchange via official Reddit OAuth2 API, falling back to WatchRecon's live RWX+RWS Reddit index."""
     target_q = original_query or query
     sub_m = re.search(r"/r/([A-Za-z0-9_]+)", base_url or "")
     subreddit = sub_m.group(1) if sub_m else "Watchexchange"
@@ -1866,7 +1907,7 @@ async def search_reddit_async(
 
     token = await _get_reddit_access_token(timeout=min(timeout, 5.0))
     if not token:
-        return await _search_reddit_arctic_shift_async(subreddit, clean_param, target_q, timeout=timeout, meta=meta)
+        return await _search_reddit_via_watchrecon_async(clean_param, target_q, timeout=timeout, meta=meta)
 
     encoded_q = urllib.parse.quote(clean_param)
     oauth_url = f"https://oauth.reddit.com/r/{subreddit}/search?q={encoded_q}&restrict_sr=1&sort=new&limit=25&raw_json=1"
