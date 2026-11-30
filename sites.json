@@ -966,7 +966,7 @@
     "id": "site-077",
     "name": "The Watch Info",
     "url": "https://thewatchinfo.com",
-    "enabled": false,
+    "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
@@ -975,7 +975,7 @@
     "id": "site-114",
     "name": "The Watch Pages",
     "url": "https://www.thewatchpages.com",
-    "enabled": false,
+    "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
@@ -1074,7 +1074,7 @@
     "id": "site-093",
     "name": "WatchPro USA",
     "url": "https://usa.watchpro.com",
-    "enabled": false,
+    "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
