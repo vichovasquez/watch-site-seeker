@@ -912,7 +912,7 @@
     "id": "site-115",
     "name": "Tiny Jewel Box",
     "url": "https://www.tinyjewelbox.com",
-    "enabled": false,
+    "enabled": true,
     "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
