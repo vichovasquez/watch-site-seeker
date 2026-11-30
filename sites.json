@@ -797,7 +797,7 @@
     "url": "https://www.reddit.com/r/Watchexchange",
     "enabled": true,
     "category": "Forum",
-    "platform": "html",
+    "platform": "reddit",
     "custom_search_url": ""
   },
   {

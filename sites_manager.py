@@ -79,6 +79,8 @@ KNOWN_WOOCOMMERCE_DOMAINS = {
 
 def _infer_known_platform(url: str, fallback: str = "auto") -> str:
     low = (url or "").lower()
+    if "reddit.com" in low:
+        return "reddit"
     if any(dom in low for dom in KNOWN_SHOPIFY_DOMAINS):
         return "shopify"
     if any(dom in low for dom in KNOWN_WOOCOMMERCE_DOMAINS):

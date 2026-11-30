@@ -1,3 +1,4 @@
+import os
 import urllib.request
 import urllib.parse
 import json
@@ -293,7 +294,7 @@ def order_sites_for_speed(sites: List[Dict]) -> List[Dict]:
         eff = plat if plat != "auto" else _LEARNED_PLATFORM.get(origin, "auto")
         if eff == "shopify":
             tier = 0
-        elif eff == "woocommerce":
+        elif eff in ("woocommerce", "reddit"):
             tier = 1
         elif s.get("custom_search_url"):
             tier = 2
@@ -1613,6 +1614,232 @@ async def scrape_html_search_async(
     return await asyncio.to_thread(_parse_html_products_sync, base_url, final_url, html, query)
 
 
+_REDDIT_TOKEN: Optional[str] = None
+_REDDIT_TOKEN_EXPIRY: float = 0.0
+_REDDIT_TOKEN_LOCK: Optional[asyncio.Lock] = None
+_REDDIT_TOKEN_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_reddit_user_agent() -> str:
+    explicit = (os.environ.get("REDDIT_USER_AGENT") or "").strip()
+    if explicit:
+        return explicit
+    username = (os.environ.get("REDDIT_USERNAME") or "").strip().lstrip("u/").lstrip("/")
+    if username:
+        return f"web:vicho-watch-finder:v3.5 (by /u/{username})"
+    return "web:vicho-watch-finder:v3.5 (personal watch search)"
+
+
+async def _get_reddit_access_token(timeout: float = 5.0, force_refresh: bool = False) -> Optional[str]:
+    global _REDDIT_TOKEN, _REDDIT_TOKEN_EXPIRY, _REDDIT_TOKEN_LOCK, _REDDIT_TOKEN_LOCK_LOOP
+    client_id = (os.environ.get("REDDIT_CLIENT_ID") or "").strip()
+    client_secret = (os.environ.get("REDDIT_CLIENT_SECRET") or "").strip()
+    if not client_id or not client_secret:
+        return None
+
+    now = time.time()
+    if not force_refresh and _REDDIT_TOKEN and now < _REDDIT_TOKEN_EXPIRY - 60.0:
+        return _REDDIT_TOKEN
+
+    loop = asyncio.get_running_loop()
+    if _REDDIT_TOKEN_LOCK is None or _REDDIT_TOKEN_LOCK_LOOP is not loop:
+        _REDDIT_TOKEN_LOCK = asyncio.Lock()
+        _REDDIT_TOKEN_LOCK_LOOP = loop
+
+    async with _REDDIT_TOKEN_LOCK:
+        now = time.time()
+        if not force_refresh and _REDDIT_TOKEN and now < _REDDIT_TOKEN_EXPIRY - 60.0:
+            return _REDDIT_TOKEN
+
+        client = get_async_client()
+        try:
+            resp = await client.post(
+                "https://www.reddit.com/api/v1/access_token",
+                auth=(client_id, client_secret),
+                data={"grant_type": "client_credentials"},
+                headers={"User-Agent": _get_reddit_user_agent()},
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                payload = json_loads(resp.text)
+                token = payload.get("access_token")
+                expires_in = float(payload.get("expires_in", 3600))
+                if token:
+                    _REDDIT_TOKEN = token
+                    _REDDIT_TOKEN_EXPIRY = time.time() + expires_in
+                    return token
+            logger.warning(f"Reddit OAuth token request returned HTTP {resp.status_code}")
+        except Exception as e:
+            logger.warning(f"Reddit OAuth token fetch failed: {e}")
+    return None
+
+
+def _extract_reddit_image(post: Dict[str, Any]) -> str:
+    # 1. Standard high-res preview image
+    preview = post.get("preview")
+    if isinstance(preview, dict):
+        images = preview.get("images") or []
+        if images and isinstance(images[0], dict):
+            src = (images[0].get("source") or {}).get("url") or ""
+            if src:
+                return html_lib.unescape(src)
+
+    # 2. Multi-photo Reddit gallery posts (very common on r/Watchexchange)
+    media_meta = post.get("media_metadata")
+    if isinstance(media_meta, dict):
+        for item in media_meta.values():
+            if not isinstance(item, dict):
+                continue
+            s = item.get("s") or {}
+            img_u = s.get("u") or s.get("gif") or ""
+            if img_u:
+                return html_lib.unescape(img_u)
+
+    # 3. Direct thumbnail fallback
+    thumb = (post.get("thumbnail") or "").strip()
+    if thumb.startswith("http://") or thumb.startswith("https://"):
+        return thumb
+    return ""
+
+
+def _parse_reddit_posts(data: Dict[str, Any], target_q: str) -> List[Dict]:
+    children = (data.get("data") or {}).get("children") or []
+    products: List[Dict] = []
+    seen_urls = set()
+
+    for child in children:
+        post = child.get("data") if isinstance(child, dict) else None
+        if not isinstance(post, dict):
+            continue
+
+        raw_title = clean_text(html_lib.unescape(post.get("title") or ""))
+        if not raw_title:
+            continue
+
+        flair = (post.get("link_flair_text") or "").strip().lower()
+        title_low = raw_title.lower()
+
+        # Skip sold listings, want-to-buy, trade-only, and non-sale meta posts
+        if "sold" in flair or "[sold]" in title_low:
+            continue
+        if flair in ("wtb", "wtt", "meta", "discussion") or "[wtb]" in title_low:
+            continue
+        if "[wtt]" in title_low and "wts" not in title_low:
+            continue
+
+        permalink = post.get("permalink") or ""
+        product_url = f"https://www.reddit.com{permalink}" if permalink.startswith("/") else (post.get("url") or "https://www.reddit.com/r/Watchexchange")
+        if product_url in seen_urls:
+            continue
+
+        selftext = clean_text(html_lib.unescape(post.get("selftext") or ""))
+        trans_title = translate_to_english(raw_title)
+        score = calculate_match_score(target_q, trans_title, selftext[:800], product_url)
+        if score < 0.70:
+            continue
+
+        # Extract asking price (prefer title price, fallback to post body)
+        price_str = "Inquire"
+        pm = RE_PRICE_PATTERNS.search(raw_title) or RE_PRICE_WATCHRECON.search(raw_title)
+        if not pm and selftext:
+            pm = RE_PRICE_PATTERNS.search(selftext[:1200])
+        if pm:
+            price_str = convert_currency_to_usd(pm.group(0).strip())
+
+        img_url = _extract_reddit_image(post)
+        author = (post.get("author") or "").strip()
+
+        seen_urls.add(product_url)
+        products.append({
+            "title": trans_title[:140],
+            "price": price_str,
+            "url": product_url,
+            "image": img_url,
+            "vendor": f"u/{author}" if author and author != "[deleted]" else "r/Watchexchange",
+            "score": round(score, 2),
+            "source": "Reddit OAuth API",
+        })
+        if len(products) >= 15:
+            break
+
+    return products
+
+
+async def search_reddit_async(
+    base_url: str,
+    query: str,
+    original_query: str = "",
+    timeout: float = 6.5,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
+    """Search r/Watchexchange via Reddit's official OAuth2 API (oauth.reddit.com)."""
+    target_q = original_query or query
+    token = await _get_reddit_access_token(timeout=min(timeout, 5.0))
+    if not token:
+        if meta is not None:
+            meta["blocked"] = True
+            meta["block_reason"] = "Reddit OAuth not configured (set REDDIT_CLIENT_ID & REDDIT_CLIENT_SECRET)"
+        return []
+
+    sub_m = re.search(r"/r/([A-Za-z0-9_]+)", base_url or "")
+    subreddit = sub_m.group(1) if sub_m else "Watchexchange"
+    clean_param = re.sub(r"[/\_]+", " ", query).strip()
+    encoded_q = urllib.parse.quote(clean_param)
+    oauth_url = f"https://oauth.reddit.com/r/{subreddit}/search?q={encoded_q}&restrict_sr=1&sort=new&limit=25&raw_json=1"
+
+    # Reuse short-TTL raw cache when shared root refs (e.g. 5230G-001 & 5230G-014) hit the same OAuth query
+    cached = _raw_http_cache_get(oauth_url)
+    if cached is not None and cached.get("status") == 200 and cached.get("text"):
+        try:
+            return _parse_reddit_posts(json_loads(cached["text"]), target_q)
+        except Exception:
+            pass
+
+    client = get_async_client()
+    user_agent = _get_reddit_user_agent()
+    for attempt in range(2):
+        try:
+            resp = await client.get(
+                oauth_url,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "User-Agent": user_agent,
+                    "Accept": "application/json",
+                },
+                timeout=timeout,
+            )
+            if resp.status_code == 401 and attempt == 0:
+                token = await _get_reddit_access_token(timeout=min(timeout, 5.0), force_refresh=True)
+                if not token:
+                    break
+                continue
+            if resp.status_code == 200:
+                _raw_http_cache_set(
+                    oauth_url,
+                    {"status": 200, "text": resp.text, "url": str(resp.url), "content_type": "application/json", "blocked": False},
+                )
+                return _parse_reddit_posts(json_loads(resp.text), target_q)
+            if resp.status_code in (403, 429):
+                if meta is not None:
+                    meta["blocked"] = True
+                    meta["block_reason"] = f"Reddit API HTTP {resp.status_code}"
+                return []
+            if meta is not None:
+                meta["http_status"] = resp.status_code
+            return []
+        except httpx.TimeoutException:
+            if meta is not None:
+                meta["error_type"] = "timeout"
+                meta["error"] = "Reddit API timed out"
+            return []
+        except Exception as e:
+            if meta is not None:
+                meta["error_type"] = "error"
+                meta["error"] = str(e)
+            return []
+    return []
+
+
 async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dict[str, Any]:
     base_url = site["url"].rstrip("/")
     site_id = site.get("id")
@@ -1656,6 +1883,25 @@ async def async_search_site(site: Dict, query: str, timeout: float = 6.5) -> Dic
         result_payload["products"] = prods
         result_payload["matches_count"] = len(prods)
         _cache_set(cache_key, result_payload, ttl=180.0)
+        DEALER_LATENCY_STATS[site_id] = time.time() - t0
+        return result_payload
+
+    # 0. Official Reddit OAuth2 API (oauth.reddit.com) — avoids anonymous 403 blocks & filters out [SOLD]/[WTB]
+    if platform == "reddit" or "reddit.com" in origin.lower():
+        prods = await search_reddit_async(base_url, dealer_q, original_query=query, timeout=timeout, meta=site_meta)
+        if prods:
+            return _finalize_matches(prods)
+        if site_meta.get("blocked"):
+            result_payload["status"] = "blocked"
+            result_payload["error"] = site_meta.get("block_reason") or "Reddit API unavailable"
+        elif site_meta.get("error_type") == "timeout":
+            result_payload["status"] = "timeout"
+            result_payload["error"] = "Reddit API timed out"
+        elif site_meta.get("error_type") == "error":
+            result_payload["status"] = "error"
+            result_payload["error"] = site_meta.get("error") or "Reddit API error"
+        else:
+            _cache_set(cache_key, result_payload, ttl=180.0)
         DEALER_LATENCY_STATS[site_id] = time.time() - t0
         return result_payload
 
