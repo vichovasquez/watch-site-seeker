@@ -22,7 +22,7 @@ from search_engine import MultiSiteSearcher
 import auth
 from auth import AuthMiddleware, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ALLOWED_EMAILS, create_session_token, verify_session_token, SESSION_COOKIE_NAME, get_current_user_email
 
-APP_VERSION = "3.1.5"
+APP_VERSION = "3.2.0"
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
@@ -76,7 +76,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+class SSEAwareGZipMiddleware(GZipMiddleware):
+    """Bypass gzip buffering for SSE streaming endpoints so every dealer result flushes immediately."""
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("path", "").endswith("/stream"):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+app.add_middleware(SSEAwareGZipMiddleware, minimum_size=1000)
 app.add_middleware(AuthMiddleware)
 
 # Custom static files handler ensuring strict no-cache headers on all assets
@@ -449,7 +457,7 @@ async def bulk_import(payload: Dict = Body(...)):
 @app.post("/api/sites/sync-gdoc")
 async def sync_gdoc(payload: Optional[Dict] = Body(default=None)):
     doc_url = payload.get("doc_url") if payload else None
-    res = sites_manager.sync_from_google_doc(doc_url)
+    res = await asyncio.to_thread(sites_manager.sync_from_google_doc, doc_url)
     return res
 
 @app.post("/api/sites")
@@ -525,7 +533,7 @@ async def delete_reference_post(ref_data: Dict = Body(...)):
 @app.post("/api/references/sync-gdoc")
 async def sync_references_gdoc(payload: Optional[Dict] = Body(default=None)):
     doc_url = payload.get("doc_url") if payload else None
-    res = references_manager.sync_references_from_google_doc(doc_url)
+    res = await asyncio.to_thread(references_manager.sync_references_from_google_doc, doc_url)
     return res
 
 @app.delete("/api/references/{ref_id:path}")
@@ -561,7 +569,7 @@ async def search_endpoint(payload: Dict = Body(...)):
     }
 
 @app.get("/api/search/stream")
-async def search_stream(query: str):
+async def search_stream(request: Request, query: str):
     if not query.strip():
         raise HTTPException(status_code=400, detail="Query parameter is required")
         
@@ -569,24 +577,36 @@ async def search_stream(query: str):
     enabled_sites = [s for s in sites if s.get("enabled", True)]
     
     async def event_generator():
-        yield f"data: {json.dumps({'type': 'init', 'total_sites': len(enabled_sites), 'query': query})}\n\n"
-        
-        # Parallel progressive execution with asyncio.as_completed
         tasks = [asyncio.create_task(searcher.search_site(site, query)) for site in enabled_sites]
-        for future in asyncio.as_completed(tasks):
-            try:
-                res = await future
-                yield f"data: {json.dumps({'type': 'site_result', 'data': res})}\n\n"
-            except Exception as e:
-                err_payload = {
-                    "status": "error",
-                    "matches_count": 0,
-                    "products": [],
-                    "error": str(e)
-                }
-                yield f"data: {json.dumps({'type': 'site_result', 'data': err_payload})}\n\n"
-                
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        try:
+            yield f"data: {json.dumps({'type': 'init', 'total_sites': len(enabled_sites), 'query': query})}\n\n"
+            
+            # Parallel progressive execution with asyncio.as_completed
+            for future in asyncio.as_completed(tasks):
+                if await request.is_disconnected():
+                    break
+                try:
+                    res = await future
+                    yield f"data: {json.dumps({'type': 'site_result', 'data': res})}\n\n"
+                except asyncio.CancelledError:
+                    break
+                except Exception as e:
+                    err_payload = {
+                        "status": "error",
+                        "matches_count": 0,
+                        "products": [],
+                        "error": str(e)
+                    }
+                    yield f"data: {json.dumps({'type': 'site_result', 'data': err_payload})}\n\n"
+                    
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        finally:
+            # Always cancel any remaining in-flight dealer tasks on disconnect / stop search
+            pending = [t for t in tasks if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         
     return StreamingResponse(
         event_generator(),

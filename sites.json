@@ -153,7 +153,7 @@
     "custom_search_url": "https://www.bobswatches.com/shop?query={query}"
   },
   {
-    "id": "site-074",
+    "id": "site-072",
     "name": "Bonhams Auctioneers",
     "url": "https://www.bonhams.com",
     "enabled": true,
@@ -459,7 +459,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-086",
+    "id": "site-084",
     "name": "Hamma Time Collection",
     "url": "https://www.hammatimecollection.com",
     "enabled": true,
@@ -738,7 +738,7 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-099",
+    "id": "site-097",
     "name": "OC Watch Guy",
     "url": "https://www.ocwatchguy.com",
     "enabled": true,
@@ -963,24 +963,6 @@
     "custom_search_url": ""
   },
   {
-    "id": "site-077",
-    "name": "The Watch Info",
-    "url": "https://thewatchinfo.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-114",
-    "name": "The Watch Pages",
-    "url": "https://www.thewatchpages.com",
-    "enabled": true,
-    "category": "Dealer",
-    "platform": "auto",
-    "custom_search_url": ""
-  },
-  {
     "id": "site-131",
     "name": "Watch You Want ATL",
     "url": "https://www.wywatl.com",
@@ -1067,15 +1049,6 @@
     "url": "https://www.watchpatrol.net",
     "enabled": false,
     "category": "Marketplace",
-    "platform": "auto",
-    "custom_search_url": ""
-  },
-  {
-    "id": "site-093",
-    "name": "WatchPro USA",
-    "url": "https://usa.watchpro.com",
-    "enabled": true,
-    "category": "Dealer",
     "platform": "auto",
     "custom_search_url": ""
   },

@@ -55,22 +55,38 @@ KNOWN_SHOPIFY_DOMAINS = {
     "wywatl.com"
 }
 
+_SITES_CACHE_KEY: Optional[tuple] = None
+_SITES_CACHE_DATA: Optional[List[Dict]] = None
+
 def load_sites() -> List[Dict]:
+    global _SITES_CACHE_KEY, _SITES_CACHE_DATA
     if not os.path.exists(SITES_FILE):
         return []
     try:
+        st = os.stat(SITES_FILE)
+        key = (st.st_mtime_ns, st.st_size)
+        if _SITES_CACHE_KEY == key and _SITES_CACHE_DATA is not None:
+            return [dict(s) for s in _SITES_CACHE_DATA]
         with open(SITES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            return data if isinstance(data, list) else []
+            if isinstance(data, list):
+                _SITES_CACHE_KEY = key
+                _SITES_CACHE_DATA = data
+                return [dict(s) for s in data]
+            return []
     except Exception:
         return []
 
 def save_sites(sites: List[Dict]) -> bool:
+    global _SITES_CACHE_KEY, _SITES_CACHE_DATA
     tmp_file = f"{SITES_FILE}.tmp"
     try:
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(sites, f, indent=2, ensure_ascii=False)
         os.replace(tmp_file, SITES_FILE)
+        st = os.stat(SITES_FILE)
+        _SITES_CACHE_KEY = (st.st_mtime_ns, st.st_size)
+        _SITES_CACHE_DATA = [dict(s) for s in sites]
         return True
     except Exception as e:
         if os.path.exists(tmp_file):

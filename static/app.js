@@ -957,6 +957,7 @@
     }
 
     function setViewMode(mode, persist = true) {
+      const changed = currentViewMode !== mode;
       currentViewMode = mode;
       if (mode === 'grid') {
         if (btnViewGrid) btnViewGrid.className = 'px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 flex items-center gap-1.5 transition font-bold';
@@ -970,6 +971,10 @@
         if (resultsTableContainer) resultsTableContainer.classList.remove('hidden');
       }
       if (persist) saveUiPrefs();
+      // Lazily populate the newly activated view if we already have search results
+      if (changed && currentResults.length > 0) {
+        renderResults();
+      }
     }
 
     function extractNumericPrice(priceStr) {
@@ -1164,17 +1169,27 @@
       return tr;
     }
 
+    let _snapshotTimer = null;
+    let _pendingSnapshotQuery = '';
+    function scheduleMarketSnapshotUpdate(activeQuery = '') {
+      _pendingSnapshotQuery = activeQuery || _pendingSnapshotQuery;
+      if (_snapshotTimer !== null) return;
+      _snapshotTimer = setTimeout(() => {
+        _snapshotTimer = null;
+        updateMarketSnapshot(currentResults, _pendingSnapshotQuery);
+      }, 150);
+    }
+
     function appendResultCard(p, activeQuery = '') {
       if (noMatchesState) noMatchesState.classList.add('hidden');
-      const card = createCardElement(p);
-      resultsGrid.appendChild(card);
-
-      if (resultsTableBody) {
-        const row = createTableRowElement(p);
-        resultsTableBody.appendChild(row);
+      if (currentViewMode === 'table') {
+        if (resultsTableBody) {
+          resultsTableBody.appendChild(createTableRowElement(p));
+        }
+      } else {
+        resultsGrid.appendChild(createCardElement(p));
       }
-
-      updateMarketSnapshot(currentResults, activeQuery);
+      scheduleMarketSnapshotUpdate(activeQuery);
     }
 
     const BOX_PAPERS_REGEX = /\b(box\s*(&|and|\+)\s*papers?|full\s*set|complete\s*set|b\s*&\s*p|warranty\s*card|guarantee\s*card|with\s*papers?)\b/i;
@@ -1348,6 +1363,10 @@
     }
 
     function renderResults(activeQuery = '') {
+      if (_snapshotTimer !== null) {
+        clearTimeout(_snapshotTimer);
+        _snapshotTimer = null;
+      }
       resultsGrid.innerHTML = '';
       if (resultsTableBody) resultsTableBody.innerHTML = '';
       const filtered = getFilteredAndSortedResults();
@@ -1369,14 +1388,15 @@
 
       noMatchesState.classList.add('hidden');
 
-      filtered.forEach(p => {
-        const card = createCardElement(p);
-        resultsGrid.appendChild(card);
-        if (resultsTableBody) {
-          const row = createTableRowElement(p);
-          resultsTableBody.appendChild(row);
-        }
-      });
+      // Render only the active view using a DocumentFragment (single DOM reflow)
+      const frag = document.createDocumentFragment();
+      if (currentViewMode === 'table' && resultsTableBody) {
+        filtered.forEach(p => frag.appendChild(createTableRowElement(p)));
+        resultsTableBody.appendChild(frag);
+      } else {
+        filtered.forEach(p => frag.appendChild(createCardElement(p)));
+        resultsGrid.appendChild(frag);
+      }
     }
 
     function setupEventListeners() {

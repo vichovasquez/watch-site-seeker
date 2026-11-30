@@ -17,10 +17,18 @@ DEFAULT_REFERENCES = [
     "4020T/000R-B654"
 ]
 
+_REFS_CACHE_KEY: Optional[tuple] = None
+_REFS_CACHE_DATA: Optional[List[str]] = None
+
 def load_references() -> List[str]:
+    global _REFS_CACHE_KEY, _REFS_CACHE_DATA
     if not os.path.exists(REFERENCES_FILE):
-        return DEFAULT_REFERENCES
+        return list(DEFAULT_REFERENCES)
     try:
+        st = os.stat(REFERENCES_FILE)
+        key = (st.st_mtime_ns, st.st_size)
+        if _REFS_CACHE_KEY == key and _REFS_CACHE_DATA is not None:
+            return list(_REFS_CACHE_DATA)
         with open(REFERENCES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             if isinstance(data, list) and len(data) > 0:
@@ -30,12 +38,15 @@ def load_references() -> List[str]:
                         clean.append(item.strip())
                     elif isinstance(item, dict) and "ref" in item:
                         clean.append(item["ref"].strip())
-                return clean
-            return DEFAULT_REFERENCES
+                _REFS_CACHE_KEY = key
+                _REFS_CACHE_DATA = clean
+                return list(clean)
+            return list(DEFAULT_REFERENCES)
     except Exception:
-        return DEFAULT_REFERENCES
+        return list(DEFAULT_REFERENCES)
 
 def save_references(references: List[str]) -> bool:
+    global _REFS_CACHE_KEY, _REFS_CACHE_DATA
     tmp_file = f"{REFERENCES_FILE}.tmp"
     try:
         cleaned = []
@@ -48,6 +59,9 @@ def save_references(references: List[str]) -> bool:
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(cleaned, f, indent=2, ensure_ascii=False)
         os.replace(tmp_file, REFERENCES_FILE)
+        st = os.stat(REFERENCES_FILE)
+        _REFS_CACHE_KEY = (st.st_mtime_ns, st.st_size)
+        _REFS_CACHE_DATA = list(cleaned)
         return True
     except Exception as e:
         if os.path.exists(tmp_file):
