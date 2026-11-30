@@ -1,4 +1,5 @@
 import os
+import datetime
 import urllib.request
 import urllib.parse
 import json
@@ -1618,6 +1619,9 @@ _REDDIT_TOKEN: Optional[str] = None
 _REDDIT_TOKEN_EXPIRY: float = 0.0
 _REDDIT_TOKEN_LOCK: Optional[asyncio.Lock] = None
 _REDDIT_TOKEN_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_ARCTIC_LOCK: Optional[asyncio.Lock] = None
+_ARCTIC_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_ARCTIC_LAST_CALL: float = 0.0
 
 
 def _get_reddit_user_agent() -> str:
@@ -1738,13 +1742,15 @@ def _parse_reddit_posts(data: Dict[str, Any], target_q: str) -> List[Dict]:
         if score < 0.70:
             continue
 
-        # Extract asking price (prefer title price, fallback to post body)
+        # Extract asking price (prefer title price, fallback to post body, then r/Watchexchange flair bracket)
         price_str = "Inquire"
         pm = RE_PRICE_PATTERNS.search(raw_title) or RE_PRICE_WATCHRECON.search(raw_title)
         if not pm and selftext:
             pm = RE_PRICE_PATTERNS.search(selftext[:1200])
         if pm:
             price_str = convert_currency_to_usd(pm.group(0).strip())
+        elif flair and flair.startswith("$"):
+            price_str = (post.get("link_flair_text") or "").strip()
 
         img_url = _extract_reddit_image(post)
         author = (post.get("author") or "").strip()
@@ -1757,12 +1763,92 @@ def _parse_reddit_posts(data: Dict[str, Any], target_q: str) -> List[Dict]:
             "image": img_url,
             "vendor": f"u/{author}" if author and author != "[deleted]" else "r/Watchexchange",
             "score": round(score, 2),
-            "source": "Reddit OAuth API",
+            "source": "Reddit API",
         })
         if len(products) >= 15:
             break
 
     return products
+
+
+async def _search_reddit_arctic_shift_async(
+    subreddit: str,
+    clean_param: str,
+    target_q: str,
+    timeout: float = 6.5,
+    meta: Optional[Dict[str, Any]] = None,
+) -> List[Dict]:
+    """Zero-credential fallback using the public Arctic Shift Reddit archive API (last 180 days)."""
+    global _ARCTIC_LOCK, _ARCTIC_LOCK_LOOP, _ARCTIC_LAST_CALL
+    after_date = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=180)).strftime("%Y-%m-%d")
+    encoded_q = urllib.parse.quote(clean_param)
+    arctic_url = f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&title={encoded_q}&after={after_date}&limit=25"
+
+    cached = _raw_http_cache_get(arctic_url)
+    if cached is not None and cached.get("status") == 200 and cached.get("text"):
+        try:
+            posts = json_loads(cached["text"]).get("data") or []
+            return _parse_reddit_posts({"data": {"children": [{"data": p} for p in posts]}}, target_q)
+        except Exception:
+            pass
+
+    loop = asyncio.get_running_loop()
+    if _ARCTIC_LOCK is None or _ARCTIC_LOCK_LOOP is not loop:
+        _ARCTIC_LOCK = asyncio.Lock()
+        _ARCTIC_LOCK_LOOP = loop
+
+    client = get_async_client()
+    user_agent = _get_reddit_user_agent()
+    async with _ARCTIC_LOCK:
+        # Re-check cache after acquiring lock (in case a pipelined batch ref just fetched it)
+        cached = _raw_http_cache_get(arctic_url)
+        if cached is not None and cached.get("status") == 200 and cached.get("text"):
+            try:
+                posts = json_loads(cached["text"]).get("data") or []
+                return _parse_reddit_posts({"data": {"children": [{"data": p} for p in posts]}}, target_q)
+            except Exception:
+                pass
+
+        for attempt, lookback_days in enumerate((180, 90)):
+            elapsed = time.time() - _ARCTIC_LAST_CALL
+            if elapsed < 1.1:
+                await asyncio.sleep(1.1 - elapsed)
+            _ARCTIC_LAST_CALL = time.time()
+            attempt_after = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+            attempt_url = f"https://arctic-shift.photon-reddit.com/api/posts/search?subreddit={subreddit}&title={encoded_q}&after={attempt_after}&limit=25"
+            try:
+                resp = await client.get(
+                    attempt_url,
+                    headers={"User-Agent": user_agent, "Accept": "application/json"},
+                    timeout=timeout,
+                )
+                if resp.status_code == 200:
+                    _raw_http_cache_set(
+                        arctic_url,
+                        {"status": 200, "text": resp.text, "url": str(resp.url), "content_type": "application/json", "blocked": False},
+                    )
+                    posts = json_loads(resp.text).get("data") or []
+                    return _parse_reddit_posts({"data": {"children": [{"data": p} for p in posts]}}, target_q)
+                if resp.status_code in (422, 429) and attempt == 0:
+                    await asyncio.sleep(1.2)
+                    continue
+                if resp.status_code in (403, 429, 422):
+                    if meta is not None:
+                        meta["blocked"] = True
+                        meta["block_reason"] = f"Reddit archive busy (HTTP {resp.status_code})"
+                    return []
+                return []
+            except httpx.TimeoutException:
+                if meta is not None:
+                    meta["error_type"] = "timeout"
+                    meta["error"] = "Reddit archive timed out"
+                return []
+            except Exception as e:
+                if meta is not None:
+                    meta["error_type"] = "error"
+                    meta["error"] = str(e)
+                return []
+    return []
 
 
 async def search_reddit_async(
@@ -1772,18 +1858,16 @@ async def search_reddit_async(
     timeout: float = 6.5,
     meta: Optional[Dict[str, Any]] = None,
 ) -> List[Dict]:
-    """Search r/Watchexchange via Reddit's official OAuth2 API (oauth.reddit.com)."""
+    """Search r/Watchexchange via official Reddit OAuth2 API, falling back to public Arctic Shift archive."""
     target_q = original_query or query
-    token = await _get_reddit_access_token(timeout=min(timeout, 5.0))
-    if not token:
-        if meta is not None:
-            meta["blocked"] = True
-            meta["block_reason"] = "Reddit OAuth not configured (set REDDIT_CLIENT_ID & REDDIT_CLIENT_SECRET)"
-        return []
-
     sub_m = re.search(r"/r/([A-Za-z0-9_]+)", base_url or "")
     subreddit = sub_m.group(1) if sub_m else "Watchexchange"
     clean_param = re.sub(r"[/\_]+", " ", query).strip()
+
+    token = await _get_reddit_access_token(timeout=min(timeout, 5.0))
+    if not token:
+        return await _search_reddit_arctic_shift_async(subreddit, clean_param, target_q, timeout=timeout, meta=meta)
+
     encoded_q = urllib.parse.quote(clean_param)
     oauth_url = f"https://oauth.reddit.com/r/{subreddit}/search?q={encoded_q}&restrict_sr=1&sort=new&limit=25&raw_json=1"
 
